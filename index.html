@@ -44,10 +44,10 @@ button,input{font:inherit;color:inherit}
 .hour .t{font-size:2.2vmin}
 .hour .p{font-size:1.6vmin;color:var(--accent);min-height:2vmin}
 
-/* 상단 바 */
-#bar{display:flex;align-items:center;gap:1.4vmin;padding:1.4vmin 2vmin}
-#bar .sp{flex:1}
-.badge{display:flex;align-items:center;gap:.8vmin;font-size:2.2vmin;color:var(--muted)}
+/* 시계 카드 오른쪽 위 도구 */
+#clock{position:relative}
+.tools{position:absolute;top:1.2vmin;right:1.4vmin;display:flex;align-items:center;gap:.4vmin}
+.badge{display:flex;align-items:center;gap:.8vmin;font-size:2vmin;color:var(--muted);text-transform:none;letter-spacing:0;font-weight:500}
 .badge b{background:var(--bad);color:#fff;border-radius:99px;padding:.2vmin 1.2vmin;font-size:2vmin;font-weight:700}
 .badge.zero b{background:var(--panel2);color:var(--muted)}
 #sync{font-size:1.8vmin;color:var(--dim)}
@@ -121,6 +121,11 @@ button,input{font:inherit;color:inherit}
 <div id="app">
   <div class="col">
     <section class="card" id="clock">
+      <div class="tools">
+        <span id="sync"></span>
+        <button class="iconbtn" id="refreshBtn" title="새로고침">⟳</button>
+        <button class="iconbtn" id="gear" title="설정">⚙︎</button>
+      </div>
       <div id="time">--:--<small>--</small></div>
       <div id="date"></div>
     </section>
@@ -137,15 +142,8 @@ button,input{font:inherit;color:inherit}
   </div>
 
   <div class="col">
-    <section class="card" id="bar">
-      <div class="badge zero" id="mail">✉️ <b>–</b></div>
-      <span class="sp"></span>
-      <span id="sync"></span>
-      <button class="iconbtn" id="refreshBtn" title="새로고침">⟳</button>
-      <button class="iconbtn" id="gear" title="설정">⚙︎</button>
-    </section>
     <section class="card" id="agenda">
-      <div class="label">일정</div>
+      <div class="label">일정<span class="sp"></span><span class="badge zero" id="mail" style="display:none"></span></div>
       <div id="agList"></div>
     </section>
     <section class="card" id="todo">
