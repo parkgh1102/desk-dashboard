@@ -940,7 +940,22 @@ form.addEventListener('submit', function(ev){
   events = []; unread = null; syncErr = null; lastMin = -1;
   applyMode(); loadCal(); applyNight(); tick();
 });
-$('#refreshBtn').onclick = function(){ loadWeather(); loadCal(); loadTransit(); };
+/* ⟳ = 페이지 전체 새로고침 (새 버전 코드도 함께 받음). 주소에 매번 다른 값을 붙여 캐시를 피함 */
+function hardReload(){ location.replace(location.pathname + '?r=' + Date.now()); }
+$('#refreshBtn').onclick = hardReload;
+
+/* 새 버전 자동 감지: 30분마다 사이트의 index.html을 확인해 바뀌었으면 스스로 새로고침 */
+var pageSig = null;
+function sig(s){ var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return s.length + ':' + h; }
+function checkUpdate(){
+  if (!/^https?:/.test(location.protocol)) return;
+  fetch(location.pathname + '?v=' + Date.now(), { cache:'no-store' }).then(function(r){ return r.ok ? r.text() : null; }).then(function(t){
+    if (!t) return;
+    var s = sig(t);
+    if (pageSig === null) pageSig = s;
+    else if (s !== pageSig && $('#settings').className !== 'open') hardReload();
+  }).catch(function(){});
+}
 
 /* ---------- 시작 ---------- */
 applyTheme();
@@ -953,7 +968,8 @@ setInterval(loadCal, 5 * 60e3);
 setInterval(loadTransit, 2 * 60e3);
 setInterval(shift, 3 * 60e3);
 checkNetwork(); setInterval(checkNetwork, 10 * 60e3);
-document.addEventListener('visibilitychange', function(){ if (!document.hidden) { loadWeather(); loadCal(); loadTransit(); checkNetwork(); } });
+checkUpdate(); setInterval(checkUpdate, 30 * 60e3);
+document.addEventListener('visibilitychange', function(){ if (!document.hidden) { loadWeather(); loadCal(); loadTransit(); checkNetwork(); checkUpdate(); } });
 })();
 </script>
 </body>
