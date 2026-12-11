@@ -154,6 +154,8 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 .td.done .ck{background:var(--good);border-color:var(--good);color:#06281a}
 .td.done .tx{color:var(--dim);text-decoration:line-through}
 .td .tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;padding:.5rem 0}
+.ksrc{display:inline-block;font-size:.72rem;padding:.05rem .45rem;margin-left:.3rem;border-radius:6px;background:#F7D40033;color:#c9a800;vertical-align:.1rem;text-decoration:none}
+.ksrc.late{background:#ff6b6b22;color:var(--warn)}
 .td .x{background:none;border:none;color:var(--dim);font-size:1.4rem;width:2.4rem;height:2.4rem}
 #tdForm{display:flex;gap:.5rem;margin-top:.5rem}
 #tdInput{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:0 .9rem;height:2.6rem;font-size:1rem;outline:none}
@@ -650,14 +652,14 @@ function loadCal(){
       if (!todoBusy) remoteTodos = j.todos;
       if (first && todos.length) migrateTodos();
     }
-    lastSync = new Date(); syncErr = null;
+    lastSync = new Date(); syncErr = (j.kakao && !j.kakao.ok) ? '카카오: ' + j.kakao.error : null;
   }).catch(function(err){ syncErr = err.message || '연결 실패'; })
     .then(function(){ renderAgenda(); renderMail(); renderSync(); renderMsg(); renderTodos(); renderDday(); checkMeetings(); });
 }
 function renderSync(){
   var el = $('#sync');
   if (!cfg.scriptUrl) { el.textContent = ''; el.className = ''; return; }
-  if (syncErr) { el.textContent = '⚠ 동기화 실패'; el.className = 'err'; el.title = syncErr; return; }
+  if (syncErr) { el.textContent = syncErr.indexOf('카카오') === 0 ? '⚠ 카카오 연결 오류' : '⚠ 동기화 실패'; el.className = 'err'; el.title = syncErr; return; }
   el.className = ''; el.title = '';
   el.textContent = imported ? '✓ 설정 가져옴' : (lastSync ? '동기화 ' + hm(lastSync) : '');
   if (imported) setTimeout(function(){ imported = false; renderSync(); }, 8000);
@@ -737,7 +739,9 @@ function renderTodos(){
   $('#tdCount').textContent = (list.length ? '· ' + left + '개 남음' : '') + (remoteTodos ? ' · 🔄 폰과 동기화' : '');
   $('#tdList').innerHTML = list.length ? list.map(function(t, i){
     return '<div class="td' + (t.done ? ' done' : '') + '" data-i="' + i + '"><span class="ck">' + (t.done ? '✓' : '') + '</span>' +
-      '<span class="tx">' + esc(t.text) + '</span><button class="x" data-del="' + i + '">×</button></div>';
+      '<span class="tx">' + esc(t.text) +
+      (t.src === 'kakao' ? ' <span class="ksrc' + (t.late ? ' late' : '') + '">카카오' + (t.due ? ' · ' + esc(t.due) : '') + '</span>' : '') + '</span>' +
+      (t.locked ? '' : '<button class="x" data-del="' + i + '">×</button>') + '</div>';
   }).join('') : '<div class="empty">할 일이 없어요</div>';
 }
 function todoSend(params){

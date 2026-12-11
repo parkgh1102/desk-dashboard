@@ -2,6 +2,7 @@
  * 책상 대시보드 중계 스크립트
  * - 구글 캘린더 일정, Gmail 안 읽은 메일 수
  * - 원격 메시지, 할 일 동기화, D-day (구글 시트)
+ * - 카카오 톡캘린더 일정·할 일 (선택)
  * - 버스·지하철 실시간 도착 (서울시 API, 키는 여기에만 저장되고 대시보드에는 노출되지 않음)
  *
  * 설정 방법은 SETUP.md 참고.
@@ -19,10 +20,17 @@ const BUS_KEY = '';
 // 지하철: 서울 열린데이터광장 "서울시 지하철 실시간 도착정보" 인증키
 const SUBWAY_KEY = '';
 
+// 카카오 톡캘린더 (선택): Kakao Developers 앱의 REST API 키, 클라이언트 시크릿(켜져 있으면), 이 웹 앱 주소(/exec)
+const KAKAO_REST_KEY = '';
+const KAKAO_SECRET = '';
+const KAKAO_REDIRECT = '';
+
 function doGet(e) {
   const p = (e && e.parameter) || {};
+  if ((p.code || p.error) && p.state) return kakaoCallback_(p); // 카카오 로그인 후 돌아오는 주소 (state로 검증)
   if (p.key !== KEY) return json_({ ok: false, error: 'unauthorized' });
   try {
+    if (p.action === 'kakao') return kakaoLoginPage_();
     if (p.action === 'transit') return json_(transit_(p));
     if (p.action === 'todo') return json_(todoOp_(p));
     return json_(calendar_());
@@ -55,6 +63,11 @@ function calendar_() {
       });
     });
   });
+  let kakao = null;
+  if (kakaoReady_()) {
+    kakao = { ok: true };
+    try { kakaoEvents_(start, end).forEach(ev => events.push(ev)); } catch (err) { kakao = { ok: false, error: String(err.message || err) }; }
+  }
   events.sort((a, b) => a.start < b.start ? -1 : 1);
 
   let unread = null;
@@ -62,9 +75,9 @@ function calendar_() {
     try { unread = GmailApp.getInboxUnreadCount(); } catch (_) {}
   }
   let todos = null, ddays = [];
-  try { todos = todos_(); } catch (_) {}
+  try { todos = allTodos_(); } catch (_) {}
   try { ddays = ddays_(); } catch (_) {}
-  return { ok: true, events: events, unread: unread, messages: messages_(), todos: todos, ddays: ddays, updated: now.toISOString() };
+  return { ok: true, events: events, unread: unread, messages: messages_(), todos: todos, ddays: ddays, kakao: kakao, updated: now.toISOString() };
 }
 
 /* ---------- 시트 탭 (메시지 시트 안에 자동 생성) ---------- */
@@ -115,7 +128,27 @@ function todos_() {
   return rows.filter(r => String(r[0]).trim()).map(r => ({ id: String(r[3]), text: String(r[0]).trim(), done: r[1] === true }));
 }
 
+// 시트 할 일 + 카카오 할 일 (카카오 쪽 오류는 시트 할 일을 막지 않음)
+function allTodos_() {
+  const list = todos_();
+  if (list === null) return null;
+  if (kakaoReady_()) { try { return list.concat(kakaoTasks_()); } catch (_) {} }
+  return list;
+}
+
 function todoOp_(p) {
+  const id = String(p.id || '');
+  if (id.indexOf('k:') === 0) { // 카카오 할 일
+    if (p.op === 'toggle') kakaoApi_('post', '/v1/api/calendar/complete/task', { task_id: id.slice(2), complete: p.done === '1' ? 'true' : 'false' });
+    else if (p.op === 'del') kakaoApi_('delete', '/v1/api/calendar/delete/task?task_id=' + encodeURIComponent(id.slice(2)));
+    return { ok: true, todos: allTodos_() };
+  }
+  const res = sheetTodoOp_(p);
+  if (res.ok) res.todos = allTodos_();
+  return res;
+}
+
+function sheetTodoOp_(p) {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -141,10 +174,129 @@ function todoOp_(p) {
       const done = sh.getRange(2, 2, n - 1, 1).getValues();
       for (let i = done.length - 1; i >= 0; i--) if (done[i][0] === true) sh.deleteRow(i + 2);
     }
-    return { ok: true, todos: todos_() };
+    return { ok: true };
   } finally {
     lock.releaseLock();
   }
+}
+
+/* ---------- 카카오 톡캘린더 ---------- */
+// 카카오가 다른 서비스(카카오톡 포함)에서 만든 일정은 시간만 알려줘서, 제목이 없으면 '카카오 일정'으로 표시합니다.
+const KAKAO_COLOR = '#F7D400';
+
+function kakaoReady_() {
+  return !!(KAKAO_REST_KEY && PropertiesService.getScriptProperties().getProperty('KAKAO_TOKEN'));
+}
+
+function kakaoLoginPage_() {
+  if (!KAKAO_REST_KEY || !KAKAO_REDIRECT) return html_('KAKAO_REST_KEY와 KAKAO_REDIRECT를 먼저 채우고 재배포하세요.');
+  const state = Utilities.getUuid();
+  CacheService.getScriptCache().put('kstate_' + state, '1', 600);
+  const url = 'https://kauth.kakao.com/oauth/authorize?response_type=code&client_id=' + encodeURIComponent(KAKAO_REST_KEY) +
+    '&redirect_uri=' + encodeURIComponent(KAKAO_REDIRECT) + '&scope=talk_calendar,talk_calendar_task&state=' + state;
+  return html_('<p>대시보드에 톡캘린더 일정·할 일을 연결합니다.</p>' +
+    '<p><a href="' + url + '" target="_top" style="display:inline-block;padding:14px 22px;background:#FEE500;color:#000;border-radius:10px;text-decoration:none;font-weight:bold">카카오 로그인</a></p>' +
+    '<p style="color:#888">10분 안에 눌러 주세요.</p>');
+}
+
+function kakaoCallback_(p) {
+  const cache = CacheService.getScriptCache();
+  if (!cache.get('kstate_' + p.state)) return html_('로그인 요청이 만료됐거나 올바르지 않아요. 다시 시도하세요.');
+  cache.remove('kstate_' + p.state);
+  if (p.error) return html_('카카오 로그인이 취소됐어요: ' + p.error);
+  const form = { grant_type: 'authorization_code', client_id: KAKAO_REST_KEY, redirect_uri: KAKAO_REDIRECT, code: p.code };
+  if (KAKAO_SECRET) form.client_secret = KAKAO_SECRET;
+  const t = kakaoTokenCall_(form);
+  if (!t.access_token) return html_('토큰 발급 실패: ' + (t.error_description || t.error || JSON.stringify(t)).slice(0, 200));
+  saveKakaoToken_(t, null);
+  return html_('✅ 톡캘린더 연결 완료! 이 창은 닫아도 됩니다. 대시보드에는 5분 안에 반영돼요.');
+}
+
+function kakaoTokenCall_(form) {
+  const res = UrlFetchApp.fetch('https://kauth.kakao.com/oauth/token', { method: 'post', payload: form, muteHttpExceptions: true });
+  try { return JSON.parse(res.getContentText()); } catch (_) { return { error: 'HTTP ' + res.getResponseCode() }; }
+}
+
+function saveKakaoToken_(t, oldRefresh) {
+  PropertiesService.getScriptProperties().setProperty('KAKAO_TOKEN', JSON.stringify({
+    access: t.access_token,
+    exp: Date.now() + (t.expires_in || 3600) * 1000,
+    refresh: t.refresh_token || oldRefresh // 새 리프레시 토큰은 만료 1개월 미만일 때만 옵니다
+  }));
+}
+
+function kakaoAccess_() {
+  const raw = PropertiesService.getScriptProperties().getProperty('KAKAO_TOKEN');
+  if (!raw) throw new Error('카카오 미연결');
+  const tok = JSON.parse(raw);
+  if (tok.access && tok.exp - 120000 > Date.now()) return tok.access;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const form = { grant_type: 'refresh_token', client_id: KAKAO_REST_KEY, refresh_token: tok.refresh };
+    if (KAKAO_SECRET) form.client_secret = KAKAO_SECRET;
+    const t = kakaoTokenCall_(form);
+    if (!t.access_token) throw new Error('카카오 다시 로그인 필요 (' + (t.error_description || t.error || '토큰 갱신 실패') + ')');
+    saveKakaoToken_(t, tok.refresh);
+    return t.access_token;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function kakaoApi_(method, path, payload) {
+  const opt = { method: method, headers: { Authorization: 'Bearer ' + kakaoAccess_() }, muteHttpExceptions: true };
+  if (payload) opt.payload = payload;
+  const res = UrlFetchApp.fetch('https://kapi.kakao.com' + path, opt);
+  let j = {};
+  try { j = JSON.parse(res.getContentText()); } catch (_) {}
+  if (res.getResponseCode() >= 400) throw new Error('카카오 API ' + res.getResponseCode() + ': ' + (j.msg || j.message || res.getContentText().slice(0, 100)));
+  return j;
+}
+
+// 카카오 종일 일정의 날짜(yyyy-MM-dd). UTC 자정이면 그 날짜, 아니면 한국 시간 기준.
+function kakaoDay_(s) {
+  return Utilities.formatDate(new Date(s), /T00:00:00Z$/.test(s) ? 'UTC' : 'Asia/Seoul', 'yyyy-MM-dd');
+}
+
+function kakaoEvents_(start, end) {
+  const iso = d => Utilities.formatDate(d, 'UTC', "yyyy-MM-dd'T'HH:mm:ss'Z'");
+  const j = kakaoApi_('get', '/v2/api/calendar/events?from=' + iso(start) + '&to=' + iso(end) + '&limit=200');
+  const tz = Session.getScriptTimeZone();
+  return (j.events || []).map(ev => {
+    const t = ev.time || {};
+    let s = t.start_at, e = t.end_at;
+    if (t.all_day) { // 기기 시간대의 자정으로 맞춤
+      s = Utilities.parseDate(kakaoDay_(t.start_at), tz, 'yyyy-MM-dd').toISOString();
+      e = Utilities.parseDate(kakaoDay_(t.end_at), tz, 'yyyy-MM-dd').toISOString();
+      if (e <= s) e = new Date(new Date(s).getTime() + 86400000).toISOString();
+    }
+    return { title: ev.title || '카카오 일정', start: s, end: e, allDay: !!t.all_day, location: '', color: KAKAO_COLOR, src: 'kakao' };
+  });
+}
+
+function kakaoTasks_() {
+  const tz = 'Asia/Seoul', now = new Date();
+  const ymd = d => Utilities.formatDate(d, tz, 'yyyyMMdd');
+  // 조회 기간은 최대 31일: 지난 20일(밀린 할 일) ~ 앞으로 10일
+  const j = kakaoApi_('get', '/v1/api/calendar/tasks?task_status=TODO&limit=200&time_zone=Asia%2FSeoul&from=' +
+    ymd(new Date(now.getTime() - 20 * 86400000)) + '&to=' + ymd(new Date(now.getTime() + 10 * 86400000)));
+  return (j.tasks || []).map(t => {
+    const due = t.due_info && t.due_info.due_date;
+    return { id: 'k:' + t.task_id, text: t.content, done: t.status === 'COMPLETED', src: 'kakao',
+      due: due ? (+due.slice(4, 6)) + '/' + (+due.slice(6, 8)) : '', late: t.status === 'DELAYED', locked: t.authorized === false };
+  });
+}
+
+function html_(body) {
+  return HtmlService.createHtmlOutput('<meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<div style="font:18px/1.6 sans-serif;padding:24px;max-width:520px">' + body + '</div>').setTitle('대시보드 · 카카오 연결');
+}
+
+// 편집기에서 실행: 카카오 연결 상태와 가져온 결과 확인
+function testKakao() {
+  const s = new Date(); s.setHours(0, 0, 0, 0);
+  Logger.log(JSON.stringify({ events: kakaoEvents_(s, new Date(s.getTime() + 2 * 86400000)), tasks: kakaoTasks_() }, null, 1));
 }
 
 /**
