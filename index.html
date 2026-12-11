@@ -10,6 +10,12 @@
   --text:#e8eaed; --muted:#8a919c; --dim:#555c66;
   --accent:#4c8dff; --good:#3ecf8e; --warn:#f5b94a; --bad:#ff6b6b;
 }
+body.light{
+  --bg:#eef1f5; --panel:#ffffff; --panel2:#f2f4f7; --line:#e1e5eb;
+  --text:#14171c; --muted:#5d6570; --dim:#9aa1ab;
+  --accent:#2f6fe4; --good:#1fa971; --warn:#e0a100; --bad:#e5484d;
+}
+body{transition:background .4s,color .4s}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;background:var(--bg);color:var(--text);
   font-family:"Pretendard","Noto Sans KR","Apple SD Gothic Neo",Roboto,system-ui,sans-serif;
@@ -123,6 +129,7 @@ button,input{font:inherit;color:inherit}
     <section class="card" id="clock">
       <div class="tools">
         <span id="sync"></span>
+        <button class="iconbtn" id="themeBtn" title="다크/라이트 전환">☀︎</button>
         <button class="iconbtn" id="refreshBtn" title="새로고침">⟳</button>
         <button class="iconbtn" id="gear" title="설정">⚙︎</button>
       </div>
@@ -421,6 +428,21 @@ form.addEventListener('submit', function(ev){
   loadWeather(); loadCal(); applyNight();
 });
 $('#refreshBtn').onclick = function(){ loadWeather(); loadCal(); };
+
+/* ---------- 다크/라이트 전환 ---------- */
+var theme = store.get('dash.theme', 'dark');
+function applyTheme(){
+  var light = theme === 'light';
+  document.body.classList.toggle('light', light);
+  $('#themeBtn').textContent = light ? '☾' : '☀︎';
+  $('#themeBtn').title = light ? '다크 모드로' : '라이트 모드로';
+}
+$('#themeBtn').onclick = function(){
+  theme = theme === 'light' ? 'dark' : 'light';
+  store.set('dash.theme', theme);
+  applyTheme();
+};
+applyTheme();
 
 /* ---------- 시작 ---------- */
 tick(); setInterval(tick, 1000);
