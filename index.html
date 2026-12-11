@@ -532,6 +532,8 @@ function renderTransit(){
   var html = '';
   if (transitErr) html += '<div class="terr">⚠ ' + esc(transitErr) + ' (이전 정보)</div>';
   var b = transit.bus;
+  var clean = function(s){ return String(s || '').replace(/\s*\(0정거장 전\)|\[0번째 전\]/g, '').replace(/분후/g, '분 후').replace(/초후/g, '초 후'); };
+  if (b && b.items) b.items.forEach(function(it){ it.a1 = clean(it.a1); it.a2 = clean(it.a2); });
   if (b) {
     html += '<div class="tname">🚌 ' + esc(b.station || m.bus) + '</div>';
     if (b.error) html += '<div class="terr">⚠ ' + esc(b.error) + '</div>';

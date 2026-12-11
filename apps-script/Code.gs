@@ -176,7 +176,7 @@ function subMsg_(it) {
 }
 
 function tidy_(s) {
-  return String(s || '').replace(/\[(\d+)번째 전\]/, ' ($1정거장 전)');
+  return String(s || '').replace(/\[0번째 전\]/, '').replace(/\[(\d+)번째 전\]/, ' ($1정거장 전)');
 }
 
 function json_(obj) {
