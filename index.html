@@ -325,6 +325,22 @@ if (!saved.modes && saved.lat != null) { // 이전 버전 설정 옮기기
 delete cfg.place; delete cfg.lat; delete cfg.lon;
 function M(){ return cfg.modes[cfg.mode] || cfg.modes.work; }
 function saveCfg(){ store.set('dash.cfg', cfg); }
+
+/* 설정 가져오기: 주소 끝에 #cfg=<base64 JSON>을 붙여 열면 저장하고 주소에서 지움 (긴 URL·키를 기기에서 타이핑하지 않도록) */
+var imported = false;
+if (location.hash.indexOf('#cfg=') === 0) {
+  try {
+    var raw = location.hash.slice(5).replace(/-/g, '+').replace(/_/g, '/');
+    var inc = JSON.parse(decodeURIComponent(escape(atob(raw))));
+    Object.keys(DEFAULTS).forEach(function(k){ if (inc[k] != null) cfg[k] = inc[k]; });
+    ['work','home'].forEach(function(m){
+      var src = (inc.modes || {})[m]; if (!src) return;
+      Object.keys(src).forEach(function(k){ cfg.modes[m][k] = k === 'cards' ? Object.assign({}, cfg.modes[m].cards, src.cards) : src[k]; });
+    });
+    saveCfg(); imported = true;
+  } catch(e) {}
+  try { history.replaceState(null, '', location.pathname + location.search); } catch(e) {}
+}
 function api(action, params){
   var u = cfg.scriptUrl + (cfg.scriptUrl.indexOf('?') >= 0 ? '&' : '?') + 'action=' + action + '&key=' + encodeURIComponent(cfg.key);
   Object.keys(params || {}).forEach(function(k){ u += '&' + k + '=' + encodeURIComponent(params[k]); });
@@ -560,7 +576,8 @@ function renderSync(){
   if (!cfg.scriptUrl) { el.textContent = ''; el.className = ''; return; }
   if (syncErr) { el.textContent = '⚠ 동기화 실패'; el.className = 'err'; el.title = syncErr; return; }
   el.className = ''; el.title = '';
-  el.textContent = lastSync ? '동기화 ' + hm(lastSync) : '';
+  el.textContent = imported ? '✓ 설정 가져옴' : (lastSync ? '동기화 ' + hm(lastSync) : '');
+  if (imported) setTimeout(function(){ imported = false; renderSync(); }, 8000);
 }
 function renderMail(){
   var m = $('#mail');
