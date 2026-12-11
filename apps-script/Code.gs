@@ -1,7 +1,7 @@
 /**
  * 책상 대시보드 중계 스크립트
  * - 구글 캘린더 일정, Gmail 안 읽은 메일 수
- * - 원격 메시지 (구글 시트)
+ * - 원격 메시지, 할 일 동기화, D-day (구글 시트)
  * - 버스·지하철 실시간 도착 (서울시 API, 키는 여기에만 저장되고 대시보드에는 노출되지 않음)
  *
  * 설정 방법은 SETUP.md 참고.
@@ -24,6 +24,7 @@ function doGet(e) {
   if (p.key !== KEY) return json_({ ok: false, error: 'unauthorized' });
   try {
     if (p.action === 'transit') return json_(transit_(p));
+    if (p.action === 'todo') return json_(todoOp_(p));
     return json_(calendar_());
   } catch (err) {
     return json_({ ok: false, error: String(err) });
@@ -60,7 +61,109 @@ function calendar_() {
   if (SHOW_GMAIL) {
     try { unread = GmailApp.getInboxUnreadCount(); } catch (_) {}
   }
-  return { ok: true, events: events, unread: unread, messages: messages_(), updated: now.toISOString() };
+  let todos = null, ddays = [];
+  try { todos = todos_(); } catch (_) {}
+  try { ddays = ddays_(); } catch (_) {}
+  return { ok: true, events: events, unread: unread, messages: messages_(), todos: todos, ddays: ddays, updated: now.toISOString() };
+}
+
+/* ---------- 시트 탭 (메시지 시트 안에 자동 생성) ---------- */
+const TODO_TAB = '할 일';
+const DDAY_TAB = 'D-day';
+
+function book_() {
+  const id = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
+  return id ? SpreadsheetApp.openById(id) : null;
+}
+
+function tab_(name, header, setup) {
+  const ss = book_();
+  if (!ss) return null;
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name, ss.getNumSheets()); // 맨 뒤에 추가 (첫 탭은 메시지 그대로)
+    sh.getRange(1, 1, 1, header.length).setValues([header]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    sh.setColumnWidth(1, 280);
+    if (setup) setup(sh);
+  }
+  return sh;
+}
+
+/**
+ * 할 일 탭: A = 할 일, B = 완료(체크박스), C = 만든 시각(자동), D = ID(자동, 건드리지 마세요)
+ * 폰 시트 앱에서 추가·체크해도 대시보드와 동기화됩니다.
+ */
+function todoSheet_() {
+  return tab_(TODO_TAB, ['할 일', '완료', '만든 시각', 'ID'], sh => {
+    // 값은 비워 두고 체크박스 규칙만 적용 (insertCheckboxes는 FALSE를 채워 마지막 행이 300으로 밀림)
+    sh.getRange('B2:B300').setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
+    sh.hideColumns(4);
+  });
+}
+
+function todos_() {
+  const sh = todoSheet_();
+  if (!sh) return null;
+  const n = sh.getLastRow();
+  if (n < 2) return [];
+  const rng = sh.getRange(2, 1, n - 1, 4);
+  const rows = rng.getValues();
+  let changed = false;
+  rows.forEach(r => { if (String(r[0]).trim() && !r[3]) { r[3] = Utilities.getUuid(); changed = true; } });
+  if (changed) sh.getRange(2, 4, rows.length, 1).setValues(rows.map(r => [r[3]]));
+  return rows.filter(r => String(r[0]).trim()).map(r => ({ id: String(r[3]), text: String(r[0]).trim(), done: r[1] === true }));
+}
+
+function todoOp_(p) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sh = todoSheet_();
+    if (!sh) return { ok: false, error: '시트가 없어요. 편집기에서 setupMessageSheet를 먼저 실행하세요.' };
+    todos_(); // ID 채우기
+    const n = sh.getLastRow();
+    const ids = n >= 2 ? sh.getRange(2, 4, n - 1, 1).getValues().map(r => String(r[0])) : [];
+    const rowOf = id => { const i = ids.indexOf(String(id || '')); return i >= 0 ? i + 2 : -1; };
+    if (p.op === 'add') {
+      const t = String(p.text || '').trim().slice(0, 200);
+      if (t) {
+        sh.appendRow([t, false, new Date(), Utilities.getUuid()]);
+        sh.getRange(sh.getLastRow(), 2).setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
+      }
+    } else if (p.op === 'toggle') {
+      const r = rowOf(p.id);
+      if (r > 0) sh.getRange(r, 2).setValue(p.done === '1');
+    } else if (p.op === 'del') {
+      const r = rowOf(p.id);
+      if (r > 0) sh.deleteRow(r);
+    } else if (p.op === 'clear' && n >= 2) {
+      const done = sh.getRange(2, 2, n - 1, 1).getValues();
+      for (let i = done.length - 1; i >= 0; i--) if (done[i][0] === true) sh.deleteRow(i + 2);
+    }
+    return { ok: true, todos: todos_() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * D-day 탭: A = 이름, B = 날짜, C = 반복(선택: 매월 / 매년)
+ * 예) 프로젝트 마감 | 2026-12-20 |       → D-9
+ *     월급날       | 2026-01-25 | 매월  → 매달 25일 기준
+ *     엄마 생신    | 1970-03-02 | 매년
+ */
+function ddays_() {
+  const sh = tab_(DDAY_TAB, ['이름', '날짜', '반복(매월/매년, 선택)'], sh => {
+    sh.getRange('B2:B100').setNumberFormat('yyyy-mm-dd');
+  });
+  if (!sh) return [];
+  const n = sh.getLastRow();
+  if (n < 2) return [];
+  const tz = Session.getScriptTimeZone();
+  return sh.getRange(2, 1, n - 1, 3).getValues()
+    .filter(r => String(r[0]).trim() && r[1] instanceof Date)
+    .map(r => ({ name: String(r[0]).trim(), date: Utilities.formatDate(r[1], tz, 'yyyy-MM-dd'), repeat: String(r[2] || '').trim() }));
 }
 
 /**
@@ -98,15 +201,19 @@ function setupMessageSheet() {
     props.setProperty('SHEET_ID', id);
     ScriptApp.newTrigger('onSheetEdit').forSpreadsheet(ss).onEdit().create();
   }
+  todoSheet_();
+  ddays_();
   Logger.log('메시지 시트: https://docs.google.com/spreadsheets/d/' + id);
 }
 
-// 메시지를 입력하면 C열에 작성 시각을 자동으로 기록합니다.
+// 메시지·할 일 탭에서 A열을 입력하면 C열에 작성 시각을 자동으로 기록합니다. (D-day 탭은 제외)
 function onSheetEdit(e) {
   const r = e.range;
+  const sh = r.getSheet();
+  if (sh.getName() === DDAY_TAB) return;
   if (r.getColumn() !== 1 || r.getRow() < 2) return;
-  const t = r.getSheet().getRange(r.getRow(), 3);
-  if (String(r.getValue()).trim()) t.setValue(new Date()); else t.clearContent();
+  const t = sh.getRange(r.getRow(), 3);
+  if (String(r.getValue()).trim()) { if (!t.getValue()) t.setValue(new Date()); } else t.clearContent();
 }
 
 /* ---------- 교통 ---------- */

@@ -55,6 +55,24 @@ button:active{transform:scale(.96);opacity:.85}
 #time small{font-size:.3em;color:var(--dim);font-weight:400;margin-left:.2em;letter-spacing:0}
 #date{font-size:1.2rem;color:var(--muted);margin-top:.35rem}
 body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--bad)}
+.dday{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.6rem}
+.dchip{font-size:.85rem;padding:.3rem .7rem;border-radius:99px;background:var(--panel2);color:var(--muted);white-space:nowrap}
+.dchip b{color:var(--text);font-weight:800;margin-left:.3rem}
+.dchip.today{background:var(--accent);color:#fff}
+.dchip.today b{color:#fff}
+.dchip.soon b{color:var(--warn)}
+
+/* 날씨 알림 */
+.tips{display:flex;flex-direction:column;gap:.35rem}
+.tip{font-size:.95rem;font-weight:600;padding:.45rem .75rem;border-radius:10px;background:rgba(245,185,74,.13);color:var(--text)}
+
+/* 회의 임박 배너 */
+#meet{position:fixed;left:.7rem;right:.7rem;top:.7rem;z-index:9;background:var(--warn);color:#241800;border-radius:var(--r);padding:.9rem 1.1rem;box-shadow:0 10px 30px rgba(0,0,0,.45);cursor:pointer;animation:drop .3s ease}
+#meet .mh{font-size:.9rem;font-weight:700;opacity:.85}
+#meet .mt{font-size:1.45rem;font-weight:800;margin:.15rem 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#meet .ms{font-size:.9rem;font-weight:600;opacity:.85}
+#meet .mx{float:right;font-size:.85rem;font-weight:700;background:rgba(0,0,0,.12);border-radius:99px;padding:.25rem .7rem}
+@keyframes drop{from{transform:translateY(-120%)}}
 
 /* 원격 메시지 */
 #msg{border-left:5px solid var(--warn);padding:.7rem 1rem}
@@ -186,6 +204,7 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
       </div>
       <div id="time">--:--</div>
       <div id="date"></div>
+      <div class="dday hide" id="dday"></div>
     </section>
 
     <section class="card hide" id="msg"></section>
@@ -198,6 +217,7 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
         <div class="wdesc" id="wDesc">불러오는 중…</div>
       </div>
       <div class="air" id="air"></div>
+      <div class="tips hide" id="tips"></div>
       <div class="hours" id="hours"></div>
     </section>
 
@@ -238,6 +258,8 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 
 <div id="night" title="탭하면 1분간 밝게"></div>
 
+<div id="meet" class="hide" title="탭하면 닫기"></div>
+
 <div id="settings">
   <form class="modal" id="setForm">
     <h2>설정</h2>
@@ -264,6 +286,10 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
       <label>교통 표시 시작 (시)<input type="number" min="0" max="23" name="tStart"></label>
       <label>교통 표시 끝 (시)<input type="number" min="0" max="23" name="tEnd"></label>
     </div>
+    <div class="row">
+      <button type="button" class="btn ghost" id="netBtn">📶 지금 네트워크를 이 모드로 지정</button>
+    </div>
+    <p id="netInfo"></p>
 
     <h3>근무 · 집중</h3>
     <div class="row">
@@ -286,6 +312,10 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
     </div>
     <div class="row">
       <label class="chk"><input type="checkbox" name="showSec"> 초 표시 (끄면 기기 부담이 줄어요)</label>
+      <label class="chk"><input type="checkbox" name="autoMode"> 네트워크로 회사/집 자동 전환</label>
+    </div>
+    <div class="row">
+      <label>회의 알림 (몇 분 전, 0이면 끔)<input type="number" min="0" max="60" name="alertMin"></label>
     </div>
     <div class="row">
       <label class="chk"><input type="checkbox" name="nightOn"> 야간 화면 어둡게</label>
@@ -321,10 +351,11 @@ var store = {
 function defMode(isWork){
   return { place:'서울', lat:37.5665, lon:126.9780,
     cards:{ weather:true, work:isWork, transit:true, agenda:true, todo:true },
-    bus:'', subway:'', tStart:isWork ? 17 : 7, tEnd:isWork ? 20 : 10 };
+    bus:'', subway:'', tStart:isWork ? 17 : 7, tEnd:isWork ? 20 : 10, ip:'' };
 }
 var DEFAULTS = { scriptUrl:'', key:'', nightOn:true, nightStart:22, nightEnd:7, showSec:true,
-  workStart:'09:00', workEnd:'18:00', lunchStart:'12:00', lunchEnd:'13:00', focusMin:25, breakMin:5, mode:'work' };
+  workStart:'09:00', workEnd:'18:00', lunchStart:'12:00', lunchEnd:'13:00', focusMin:25, breakMin:5, mode:'work',
+  alertMin:5, autoMode:false };
 var saved = store.get('dash.cfg', {});
 var cfg = Object.assign({}, DEFAULTS, saved);
 cfg.modes = {
@@ -368,10 +399,11 @@ function tick(){
     $('#time').innerHTML = pad(d.getHours()) + ':' + pad(d.getMinutes()) + (cfg.showSec ? '<small>' + pad(d.getSeconds()) + '</small>' : '');
   }
   if (focus.phase !== 'idle') tickFocus();
+  if (d.getSeconds() % 10 === 0) checkMeetings();
   if (minChanged) {
     lastMin = d.getMinutes();
     $('#date').textContent = fmtDate.format(d);
-    renderAgenda(); renderWork(); applyNight(); renderTransit();
+    renderAgenda(); renderWork(); applyNight(); renderTransit(); renderDday(); renderTips();
     if (d.getHours() === 4 && d.getMinutes() === 0) location.reload();
   }
 }
@@ -411,6 +443,7 @@ function loadWeather(){
   var aUrl = 'https://air-quality-api.open-meteo.com/v1/air-quality?' + q + '&current=pm10,pm2_5';
 
   fetch(wUrl).then(function(r){ return r.json(); }).then(function(j){
+    wxData = j; renderTips();
     var c = j.current, w = wmo(c.weather_code, c.is_day);
     $('#wIcon').textContent = w[0];
     $('#wTemp').textContent = Math.round(c.temperature_2m) + '°';
@@ -433,11 +466,41 @@ function loadWeather(){
 
   fetch(aUrl).then(function(r){ return r.json(); }).then(function(j){
     var pm10 = j.current && j.current.pm10, pm25 = j.current && j.current.pm2_5;
+    airData = { pm10:pm10, pm25:pm25 }; renderTips();
     var g1 = grade(pm10, [30, 80, 150]), g2 = grade(pm25, [15, 35, 75]);
     $('#air').innerHTML =
       '<span class="pill">미세먼지 <b style="color:' + g1[1] + '">' + g1[0] + '</b> ' + (pm10 != null ? Math.round(pm10) : '') + '</span>' +
       '<span class="pill">초미세먼지 <b style="color:' + g2[1] + '">' + g2[0] + '</b> ' + (pm25 != null ? Math.round(pm25) : '') + '</span>';
   }).catch(function(){ $('#air').innerHTML = ''; });
+}
+
+/* ---------- 날씨 기반 알림 ---------- */
+var wxData = null, airData = null;
+function renderTips(){
+  var box = $('#tips'), tips = [];
+  if (wxData && wxData.hourly && wxData.current) {
+    var h = wxData.hourly, nowKey = wxData.current.time.slice(0, 13);
+    var i0 = h.time.findIndex(function(t){ return t.slice(0, 13) === nowKey; });
+    if (i0 >= 0) {
+      var rainAt = -1, rainMax = 0, snow = false;
+      for (var i = i0; i < Math.min(i0 + 12, h.time.length); i++) {
+        var p = h.precipitation_probability[i] || 0, code = h.weather_code[i];
+        if (p >= 50 && rainAt < 0) rainAt = i;
+        if (p > rainMax) rainMax = p;
+        if ((code >= 71 && code <= 77) || code === 85 || code === 86) snow = true;
+      }
+      if (snow) tips.push('❄️ 12시간 안에 눈 소식이 있어요');
+      else if (rainAt >= 0) tips.push('☂️ 우산 챙기세요 · ' + parseInt(h.time[rainAt].slice(11, 13), 10) + '시부터 비 확률 ' + rainMax + '%');
+    }
+    var d = wxData.daily || {}, mx = d.temperature_2m_max && d.temperature_2m_max[0], mn = d.temperature_2m_min && d.temperature_2m_min[0];
+    var feel = wxData.current.apparent_temperature;
+    if ((mn != null && mn <= -5) || feel <= -5) tips.push('🧥 많이 추워요 · 최저 ' + Math.round(mn != null ? Math.min(mn, feel) : feel) + '°, 따뜻하게 입으세요');
+    else if (mx != null && mx >= 30) tips.push('🥵 더위 주의 · 최고 ' + Math.round(mx) + '°, 물 챙기세요');
+  }
+  if (airData && ((airData.pm10 || 0) > 80 || (airData.pm25 || 0) > 35)) tips.push('😷 미세먼지 나쁨 · 마스크 챙기세요');
+  if (wxData && wxData.daily) { var d2 = wxData.daily, gap = d2.temperature_2m_max[0] - d2.temperature_2m_min[0]; if (gap >= 10) tips.push('🌡️ 일교차가 커요 · ' + Math.round(gap) + '°'); }
+  show(box, tips.length > 0);
+  box.innerHTML = tips.slice(0, 3).map(function(t){ return '<div class="tip">' + esc(t) + '</div>'; }).join('');
 }
 
 /* ---------- 근무 시간 ---------- */
@@ -581,9 +644,15 @@ function loadCal(){
     });
     unread = (typeof j.unread === 'number') ? j.unread : null;
     messages = j.messages || [];
+    ddays = j.ddays || [];
+    if (Array.isArray(j.todos)) {
+      var first = remoteTodos === null;
+      if (!todoBusy) remoteTodos = j.todos;
+      if (first && todos.length) migrateTodos();
+    }
     lastSync = new Date(); syncErr = null;
   }).catch(function(err){ syncErr = err.message || '연결 실패'; })
-    .then(function(){ renderAgenda(); renderMail(); renderSync(); renderMsg(); });
+    .then(function(){ renderAgenda(); renderMail(); renderSync(); renderMsg(); renderTodos(); renderDday(); checkMeetings(); });
 }
 function renderSync(){
   var el = $('#sync');
@@ -656,30 +725,114 @@ function renderAgenda(){
   var keep = box.scrollTop; box.innerHTML = html; box.scrollTop = keep;
 }
 
-/* ---------- 할 일 ---------- */
-var todos = store.get('dash.todos', []);
+/* ---------- 할 일 (시트와 동기화, 연결 전에는 기기에 저장) ---------- */
+var todos = store.get('dash.todos', []);   // 기기 저장용
+var remoteTodos = null;                     // 시트 동기화 중이면 배열
+var todoBusy = 0;                           // 진행 중인 요청 수 (그동안 받은 목록은 무시)
 function saveTodos(){ store.set('dash.todos', todos); }
+function todoList(){ return remoteTodos || todos; }
 function renderTodos(){
-  var left = todos.filter(function(t){ return !t.done; }).length;
-  $('#tdCount').textContent = todos.length ? '· ' + left + '개 남음' : '';
-  $('#tdList').innerHTML = todos.length ? todos.map(function(t, i){
+  var list = todoList();
+  var left = list.filter(function(t){ return !t.done; }).length;
+  $('#tdCount').textContent = (list.length ? '· ' + left + '개 남음' : '') + (remoteTodos ? ' · 🔄 폰과 동기화' : '');
+  $('#tdList').innerHTML = list.length ? list.map(function(t, i){
     return '<div class="td' + (t.done ? ' done' : '') + '" data-i="' + i + '"><span class="ck">' + (t.done ? '✓' : '') + '</span>' +
       '<span class="tx">' + esc(t.text) + '</span><button class="x" data-del="' + i + '">×</button></div>';
   }).join('') : '<div class="empty">할 일이 없어요</div>';
 }
+function todoSend(params){
+  todoBusy++;
+  return fetch(api('todo', params)).then(function(r){ return r.json(); }).then(function(j){
+    if (j.ok && j.todos && todoBusy === 1) remoteTodos = j.todos;
+  }).catch(function(){}).then(function(){ todoBusy--; renderTodos(); });
+}
+function todoAdd(text){
+  if (remoteTodos) { remoteTodos.push({ id:'', text:text, done:false }); renderTodos(); return todoSend({ op:'add', text:text }); }
+  todos.push({ text:text, done:false }); saveTodos(); renderTodos();
+}
+// 시트 연결 후 처음 한 번: 기기에만 있던 미완료 할 일을 시트로 옮김
+function migrateTodos(){
+  var pending = todos.filter(function(t){ return !t.done; });
+  if (!pending.length) { todos = []; saveTodos(); return; }
+  todos = []; saveTodos();
+  pending.reduce(function(p, t){ return p.then(function(){ return todoAdd(t.text); }); }, Promise.resolve());
+}
 $('#tdList').addEventListener('click', function(ev){
+  var list = todoList();
   var del = ev.target.getAttribute('data-del');
-  if (del != null) { todos.splice(+del, 1); saveTodos(); renderTodos(); return; }
+  if (del != null) {
+    var gone = list.splice(+del, 1)[0];
+    if (remoteTodos) { renderTodos(); if (gone && gone.id) todoSend({ op:'del', id:gone.id }); }
+    else { saveTodos(); renderTodos(); }
+    return;
+  }
   var row = ev.target.closest('.td'); if (!row) return;
-  var t = todos[+row.getAttribute('data-i')]; t.done = !t.done; saveTodos(); renderTodos();
+  var t = list[+row.getAttribute('data-i')]; if (!t) return;
+  t.done = !t.done; renderTodos();
+  if (remoteTodos) { if (t.id) todoSend({ op:'toggle', id:t.id, done:t.done ? '1' : '0' }); }
+  else saveTodos();
 });
 $('#tdForm').addEventListener('submit', function(ev){
   ev.preventDefault();
   var v = $('#tdInput').value.trim(); if (!v) return;
-  todos.push({ text:v, done:false }); saveTodos(); renderTodos();
+  todoAdd(v);
   $('#tdInput').value = ''; $('#tdInput').blur();
 });
-$('#tdClear').onclick = function(){ todos = todos.filter(function(t){ return !t.done; }); saveTodos(); renderTodos(); };
+$('#tdClear').onclick = function(){
+  if (remoteTodos) { remoteTodos = remoteTodos.filter(function(t){ return !t.done; }); renderTodos(); todoSend({ op:'clear' }); }
+  else { todos = todos.filter(function(t){ return !t.done; }); saveTodos(); renderTodos(); }
+};
+
+/* ---------- D-day ---------- */
+var ddays = [];
+function renderDday(){
+  var box = $('#dday');
+  var now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  var items = ddays.map(function(x){
+    var p = String(x.date).split('-'), base = new Date(+p[0], +p[1] - 1, +p[2]), occ = base;
+    var rep = x.repeat || '';
+    if (/매월|매달|month/i.test(rep)) {
+      occ = new Date(today.getFullYear(), today.getMonth(), base.getDate());
+      if (occ < today) occ = new Date(today.getFullYear(), today.getMonth() + 1, base.getDate());
+    } else if (/매년|year/i.test(rep)) {
+      occ = new Date(today.getFullYear(), base.getMonth(), base.getDate());
+      if (occ < today) occ = new Date(today.getFullYear() + 1, base.getMonth(), base.getDate());
+    }
+    return { name:x.name, n:Math.round((occ - today) / 864e5) };
+  }).filter(function(x){ return x.n >= 0; }).sort(function(a, b){ return a.n - b.n; }).slice(0, 4);
+  show(box, items.length > 0);
+  box.innerHTML = items.map(function(x){
+    return '<span class="dchip' + (x.n === 0 ? ' today' : x.n <= 3 ? ' soon' : '') + '">' + esc(x.name) + '<b>' + (x.n === 0 ? 'D-day' : 'D-' + x.n) + '</b></span>';
+  }).join('');
+}
+
+/* ---------- 회의 임박 알림 ---------- */
+var meetSeen = store.get('dash.meetSeen', {});   // 알림음 낸 일정
+var meetClosed = {};                              // 이번에 닫은 배너
+function meetId(e){ return (e.title || '') + '|' + e.s.getTime(); }
+function checkMeetings(){
+  var box = $('#meet'), lead = +cfg.alertMin || 0;
+  if (!lead || !M().cards.agenda) { show(box, false); return; }
+  var now = Date.now();
+  var next = events.filter(function(e){
+    if (e.allDay) return false;
+    var dt = e.s.getTime() - now;
+    return dt <= lead * 60e3 && dt > -60e3 && !meetClosed[meetId(e)];
+  }).sort(function(a, b){ return a.s - b.s; })[0];
+  if (!next) { show(box, false); return; }
+  var id = meetId(next), mins = Math.max(0, Math.ceil((next.s.getTime() - now) / 6e4));
+  box.setAttribute('data-id', id);
+  box.innerHTML = '<span class="mx">닫기 ✕</span><div class="mh">⏰ ' + (mins ? mins + '분 후 시작' : '지금 시작') + '</div>' +
+    '<div class="mt">' + esc(next.title || '(제목 없음)') + '</div>' +
+    '<div class="ms">' + hm(next.s) + ' – ' + hm(next.e) + (next.location ? ' · 📍 ' + esc(next.location) : '') + '</div>';
+  show(box, true);
+  if (!meetSeen[id]) {
+    meetSeen[id] = Date.now(); beep(4);
+    Object.keys(meetSeen).forEach(function(k){ if (Date.now() - meetSeen[k] > 2 * 864e5) delete meetSeen[k]; });
+    store.set('dash.meetSeen', meetSeen);
+  }
+}
+$('#meet').onclick = function(){ meetClosed[this.getAttribute('data-id')] = 1; checkMeetings(); };
 
 /* ---------- 야간 ---------- */
 var nightSnooze = 0;
@@ -708,6 +861,20 @@ function applyMode(){
 }
 $('#modeBtn').onclick = function(){ cfg.mode = cfg.mode === 'home' ? 'work' : 'home'; saveCfg(); applyMode(); };
 
+/* 네트워크로 자동 전환: 회사·집의 공인 IP를 기억해 두고, 네트워크가 바뀌면 맞는 모드로 전환.
+   같은 네트워크에 있는 동안에는 직접 바꾼 모드를 그대로 둡니다. */
+var lastIp = null;
+function getIp(){ return fetch('https://api.ipify.org?format=json').then(function(r){ return r.json(); }).then(function(j){ return j.ip; }); }
+function checkNetwork(){
+  if (!cfg.autoMode || !(cfg.modes.work.ip || cfg.modes.home.ip)) return;
+  getIp().then(function(ip){
+    if (!ip || ip === lastIp) return;
+    lastIp = ip;
+    var target = cfg.modes.work.ip === ip ? 'work' : cfg.modes.home.ip === ip ? 'home' : null;
+    if (target && target !== cfg.mode) { cfg.mode = target; saveCfg(); applyMode(); }
+  }).catch(function(){});
+}
+
 /* ---------- 테마 ---------- */
 var theme = store.get('dash.theme', 'dark');
 function applyTheme(){
@@ -720,7 +887,7 @@ $('#themeBtn').onclick = function(){ theme = theme === 'light' ? 'dark' : 'light
 
 /* ---------- 설정 창 ---------- */
 var form = $('#setForm');
-var GLOBAL_KEYS = ['scriptUrl','key','showSec','nightOn','nightStart','nightEnd','workStart','workEnd','lunchStart','lunchEnd','focusMin','breakMin'];
+var GLOBAL_KEYS = ['scriptUrl','key','showSec','nightOn','nightStart','nightEnd','workStart','workEnd','lunchStart','lunchEnd','focusMin','breakMin','alertMin','autoMode'];
 var MODE_KEYS = ['place','lat','lon','bus','subway','tStart','tEnd'];
 var CARD_KEYS = ['weather','work','transit','agenda','todo'];
 function setField(name, v){ var el = form.elements[name]; if (!el) return; if (el.type === 'checkbox') el.checked = !!v; else el.value = v; }
@@ -730,8 +897,21 @@ function openSettings(){
   GLOBAL_KEYS.forEach(function(k){ setField(k, cfg[k]); });
   MODE_KEYS.forEach(function(k){ setField(k, m[k]); });
   CARD_KEYS.forEach(function(k){ setField('c_' + k, m.cards[k]); });
+  pendingIp = null; renderNetInfo();
   $('#settings').className = 'open';
 }
+var pendingIp = null;
+function maskIp(ip){ return ip ? String(ip).replace(/\.\d+$/, '.*') : '없음'; }
+function renderNetInfo(){
+  var m = M(), other = cfg.mode === 'home' ? cfg.modes.work : cfg.modes.home;
+  $('#netInfo').textContent = '이 모드 네트워크: ' + maskIp(pendingIp || m.ip) + (pendingIp ? ' (저장하면 적용)' : '') +
+    ' · ' + (cfg.mode === 'home' ? '회사' : '집') + ': ' + maskIp(other.ip);
+}
+$('#netBtn').onclick = function(){
+  $('#netInfo').textContent = '확인 중…';
+  getIp().then(function(ip){ pendingIp = ip; form.elements.autoMode.checked = true; renderNetInfo(); })
+    .catch(function(){ $('#netInfo').textContent = '네트워크를 확인하지 못했어요'; });
+};
 function closeSettings(){ $('#settings').className = ''; }
 $('#gear').onclick = openSettings;
 $('#setCancel').onclick = closeSettings;
@@ -753,6 +933,9 @@ form.addEventListener('submit', function(ev){
   m.subway = f.subway.value.trim().replace(/역$/, '');
   m.tStart = num(f.tStart.value, 0); m.tEnd = num(f.tEnd.value, 0);
   CARD_KEYS.forEach(function(k){ m.cards[k] = f['c_' + k].checked; });
+  cfg.alertMin = Math.max(0, num(f.alertMin.value, 5));
+  cfg.autoMode = f.autoMode.checked;
+  if (pendingIp) { m.ip = pendingIp; lastIp = pendingIp; pendingIp = null; }
   saveCfg(); closeSettings();
   events = []; unread = null; syncErr = null; lastMin = -1;
   applyMode(); loadCal(); applyNight(); tick();
@@ -769,7 +952,8 @@ setInterval(loadWeather, 15 * 60e3);
 setInterval(loadCal, 5 * 60e3);
 setInterval(loadTransit, 2 * 60e3);
 setInterval(shift, 3 * 60e3);
-document.addEventListener('visibilitychange', function(){ if (!document.hidden) { loadWeather(); loadCal(); loadTransit(); } });
+checkNetwork(); setInterval(checkNetwork, 10 * 60e3);
+document.addEventListener('visibilitychange', function(){ if (!document.hidden) { loadWeather(); loadCal(); loadTransit(); checkNetwork(); } });
 })();
 </script>
 </body>
