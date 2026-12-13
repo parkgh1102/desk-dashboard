@@ -163,6 +163,17 @@ input,select{font:inherit;color:var(--text)}
 #result.in #rTitle{color:var(--green)}#result.out #rTitle{color:var(--blue)}#result.etc #rTitle{color:var(--purple)}
 .late{color:var(--orange)!important}
 #loading .sheet{font-size:1.3rem;font-weight:700;color:var(--muted)}
+/* 얼굴 확인 뒤 고르기 */
+#chIcon{font-size:3.2rem}
+#chTitle{font-size:2.1rem;font-weight:800;margin:.2rem 0}
+#chSub{color:var(--muted);font-size:1.1rem;margin-bottom:1.2rem}
+#chBtns{display:grid;grid-template-columns:1fr 1fr;gap:.8rem}
+#chBtns button{border-radius:1.3rem;padding:1.5rem .5rem;font-size:1.7rem;font-weight:800;background:#e6ecf7;display:flex;flex-direction:column;align-items:center;gap:.3rem}
+#chBtns button small{font-size:.95rem;font-weight:600;opacity:.8}
+#chBtns button.in{background:var(--green);color:#fff}
+#chBtns button.out{background:var(--blue);color:#fff}
+#chBtns button:disabled{opacity:.3}
+#chCancel{margin-top:1rem;width:100%;padding:.9rem;font-size:1.2rem;color:var(--muted);font-weight:700}
 /* 예약 시트 */
 #plan .sheet{text-align:left}
 #plan h2{font-size:1.7rem;margin-bottom:.3rem}
@@ -246,7 +257,7 @@ input,select{font:inherit;color:var(--text)}
     <button type="button" data-m="in">출근</button>
     <button type="button" data-m="out">퇴근</button>
   </div>
-  <button type="button" class="faceBig tap hide" id="faceAny">😀 얼굴로 인증하기</button>
+  <button type="button" class="faceBig tap hide" id="faceAny">😀 얼굴로 출근 · 퇴근</button>
   <div id="pGuide"></div>
   <div class="names" id="nList"></div>
   <div class="card recent" id="recent"></div>
@@ -293,6 +304,17 @@ input,select{font:inherit;color:var(--text)}
       <button type="button" class="full" id="rMe">📊 내 근무 보기</button>
     </div>
     <div id="rCount"></div>
+  </div>
+</div>
+
+<!-- 얼굴 확인 뒤 무엇을 할지 고르기 -->
+<div class="modal" id="choose">
+  <div class="sheet">
+    <div id="chIcon">😀</div>
+    <div id="chTitle"></div>
+    <div id="chSub"></div>
+    <div id="chBtns"></div>
+    <button type="button" id="chCancel">취소</button>
   </div>
 </div>
 
@@ -404,7 +426,7 @@ function go(v){
   ['home','names','me'].forEach(function(id){ show($('#' + id), id === v); });
   bump();
 }
-function modalOpen(){ return ['#pin','#plan','#result','#loading','#settings'].some(function(s){ return $(s).classList.contains('open'); }) || !$('#face').classList.contains('hide'); }
+function modalOpen(){ return ['#pin','#plan','#result','#loading','#settings','#choose'].some(function(s){ return $(s).classList.contains('open'); }) || !$('#face').classList.contains('hide'); }
 // 홈이 아닌 화면은 손을 안 대면 홈으로 (내 화면 60초, 이름 고르기 40초)
 function bump(){ idleLeft = view === 'me' ? 60 : 40; }
 setInterval(function(){
@@ -499,9 +521,29 @@ $('#faceAny').onclick = function(){
   faceIdentify(function(name){
     var s = byName(name);
     if (mode === 'me') openMeLite(s.name);
-    else runTask(s, { kind:'punch', op:pmode }, { face:'1' });
+    else chooseAfterFace(s);
   });
 };
+// 얼굴로 누구인지 확인한 뒤: 출근 / 퇴근 중 고르기 (지금 상태에 맞는 쪽이 기본)
+var chT = null;
+function chooseAfterFace(s){
+  var working = s.state === 'in';
+  $('#chTitle').textContent = s.name + '님';
+  $('#chSub').textContent = working ? '지금 ' + (s.detail === 'field' ? '외근' : '근무') + ' 중이에요 (' + (s.since || '') + ' 출근)' : s.state === 'out' ? '오늘 ' + s.since + ' 퇴근했어요' : '아직 출근 전이에요';
+  $('#chBtns').innerHTML =
+    '<button type="button" data-op="in" class="' + (working ? '' : 'in') + '"' + (working ? ' disabled' : '') + '>☀️ 출근<small>' + (working ? '이미 출근함' : s.state === 'out' ? '다시 출근' : '지금 출근') + '</small></button>' +
+    '<button type="button" data-op="out" class="' + (working ? 'out' : '') + '"' + (working ? '' : ' disabled') + '>🌙 퇴근<small>' + (working ? '지금 퇴근' : '출근 기록 없음') + '</small></button>';
+  $('#choose').className = 'modal open';
+  clearTimeout(chT); chT = setTimeout(closeChoose, 20000);
+  chooseAfterFace.s = s;
+}
+function closeChoose(){ clearTimeout(chT); $('#choose').className = 'modal'; }
+$('#chBtns').addEventListener('click', function(ev){
+  var b = ev.target.closest('[data-op]'); if (!b || b.disabled) return;
+  var s = chooseAfterFace.s; closeChoose();
+  runTask(s, { kind:'punch', op:b.getAttribute('data-op') }, { face:'1' });
+});
+$('#chCancel').onclick = closeChoose;
 $('#tPunch').onclick = function(){ openNames('punch'); };
 $('#tMe').onclick = function(){ openNames('me'); };
 
