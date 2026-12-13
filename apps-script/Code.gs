@@ -31,10 +31,11 @@ const KAKAO_REDIRECT = '';
 const ATT_URL = '';
 const ATT_KEY = '';
 
-// 택배 조회 (선택): 스마트택배 API 키 (tracking.sweettracker.co.kr → API KEY 관리, 프리 등급 월 1,000건)
+// 택배 조회 (선택): 스마트택배 API 키 (tracking.sweettracker.co.kr, FREE 등급: 한 달 송장 100개, 송장당 하루 10회)
 const PARCEL_KEY = '';
-// 같은 송장을 다시 조회하기까지의 간격(분). 무료 한도를 아끼려고 길게 잡았어요. 밤(22~7시)엔 3배.
-const PARCEL_EVERY_MIN = 60;
+// 같은 송장을 다시 조회하기까지의 간격(분). 밤(22~7시)엔 3배. 송장당 하루 9회를 넘지 않게 따로 막습니다.
+const PARCEL_EVERY_MIN = 120;
+const PARCEL_DAILY_MAX = 9;
 
 function doGet(e) {
   const p = (e && e.parameter) || {};
@@ -519,6 +520,15 @@ function parcels_(sh) {
 
     let it = cache.get('pc_' + inv);
     if (it) { out.push(JSON.parse(it)); return; }
+    // 송장당 하루 조회 수 제한 (캐시가 일찍 비워져도 한도를 넘지 않게)
+    const nk = 'pcn_' + inv + '_' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd');
+    const cnt = +(cache.get(nk) || 0);
+    const prev = cache.get('pcl_' + inv);
+    if (cnt >= PARCEL_DAILY_MAX) {
+      out.push(prev ? JSON.parse(prev) : { inv: inv, memo: memo, company: String(r[2] || ''), status: String(r[3] || ''), level: 0 });
+      return;
+    }
+    cache.put(nk, String(cnt + 1), 86400);
     const j = track_(inv, String(r[5] || '').trim());
     const row = i + 2;
     if (j.status === false) {
@@ -533,7 +543,8 @@ function parcels_(sh) {
       sh.getRange(row, 3, 1, 4).setValues([[company, (it.status + ' ' + it.where + ' ' + it.time).trim(), done ? new Date() : '', j._code]]);
       if (!memo && j.itemName) sh.getRange(row, 2).setValue(String(j.itemName).slice(0, 40));
     }
-    cache.put('pc_' + inv, JSON.stringify(it), it.error ? 600 : ttl);
+    cache.put('pc_' + inv, JSON.stringify(it), it.error ? 1800 : ttl);
+    if (!it.error) cache.put('pcl_' + inv, JSON.stringify(it), 21600);
     out.push(it);
   });
   return out;
