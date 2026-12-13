@@ -501,8 +501,9 @@ function load(){
   }).catch(function(e){ status('⚠ 서버 연결 실패 · ' + (e.message || ''), true); });
 }
 function stShort(s){
-  return s.detail === 'field' ? '외근 ' + s.since : s.state === 'in' ? s.since + ' 출근' : s.state === 'out' ? s.since + ' 퇴근' :
-    s.detail === 'half' ? '반차' : s.state === 'vac' ? '휴가' : s.sched ? '오늘 ' + s.sched.split(' ')[0] : '미출근';
+  // 보안: 다른 사람이 볼 수 있는 화면이라 시각은 숨기고 상태만
+  return s.detail === 'field' ? '외근' : s.state === 'in' ? '출근' : s.state === 'out' ? '퇴근' :
+    s.detail === 'half' ? '반차' : s.state === 'vac' ? '휴가' : '미출근';
 }
 function render(){
   var working = staff.filter(function(s){ return s.state === 'in'; });
@@ -523,14 +524,14 @@ function byName(n){ return staff.filter(function(s){ return s.name === n; })[0] 
 
 /* ---------- 이름 고르기 ---------- */
 var mode = 'punch', pmode = 'in', workStart = 540, workEnd = 1080;
-var GUIDE = { in:'이름을 누르면 <b>출근</b>으로 기록해요', out:'이름을 누르면 <b>퇴근</b>으로 기록해요' };
+var GUIDE = { in:'이름을 누르면 출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>', out:'이름을 누르면 출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>' };
 // 기본 탭: 근무 시간 절반 전엔 출근, 그 뒤엔 퇴근
 function defMode(){ var d = new Date(), m = d.getHours() * 60 + d.getMinutes(); return m < (workStart + workEnd) / 2 ? 'in' : 'out'; }
 function openNames(m){
   mode = m;
   $('#nTitle').textContent = m === 'punch' ? '출 / 퇴근' : '내 근무';
   show($('#seg'), m === 'punch'); show($('#recent'), m === 'punch');
-  setMode(defMode());
+  setMode(defMode()); tabPicked = false;
   go('names'); renderNames();
 }
 function setMode(m){
@@ -538,27 +539,31 @@ function setMode(m){
   [].forEach.call($('#seg').children, function(b){ b.classList.toggle('on', b.getAttribute('data-m') === m); });
   $('#pGuide').innerHTML = mode === 'punch' ? GUIDE[m] : '내 이름을 누르세요';
 }
-$('#seg').addEventListener('click', function(ev){ var b = ev.target.closest('[data-m]'); if (b) setMode(b.getAttribute('data-m')); });
+$('#seg').addEventListener('click', function(ev){ var b = ev.target.closest('[data-m]'); if (b) { tabPicked = true; setMode(b.getAttribute('data-m')); } });
 function renderNames(){
   show($('#faceAny'), hasFaces() && mode === 'punch');
   $('#nList').innerHTML = staff.length ? staff.map(function(s){
     return '<button type="button" class="nb tap ' + (s.detail || s.state) + '" data-n="' + esc(s.name) + '"><b class="ell">' + esc(s.name) + (s.bdToday ? ' 🎂' : '') + '</b><small><i></i><span class="ell">' + esc(stShort(s)) + '</span></small></button>';
   }).join('') : '<div class="empty">직원이 없어요</div>';
   $('#recent').innerHTML = '<h3>최근 기록</h3>' + (recent.length ? recent.slice(0, 3).map(function(r){
-    return '<div class="rr"><span class="tg ' + esc(r.type) + '">' + esc(r.type) + '</span><b class="ell">' + esc(r.name) + '</b><span>' + esc(r.time) + '</span></div>';
+    return '<div class="rr"><span class="tg ' + esc(r.type) + '">' + esc(r.type) + '</span><b class="ell">' + esc(r.name) + '</b></div>';
   }).join('') : '<div class="rr"><span>오늘 기록이 아직 없어요</span></div>');
 }
 $('#nList').addEventListener('click', function(ev){
   var b = ev.target.closest('[data-n]'); if (!b) return;
   var s = byName(b.getAttribute('data-n'));
   if (mode === 'me') return openMeLite(s.name);
-  askAuth(s, { kind:'punch', op:pmode });
+  var op = tabPicked ? pmode : naturalOp(s);
+  setMode(op);
+  askAuth(s, { kind:'punch', op:op });
 });
+var tabPicked = false;
+function naturalOp(s){ return s.state === 'in' ? 'out' : 'in'; }
 $('#faceAny').onclick = function(){
   faceIdentify(function(name){
     var s = byName(name);
     if (mode === 'me') openMeLite(s.name);
-    else chooseAfterFace(s);
+    else runTask(s, { kind:'punch', op:naturalOp(s), face:true }, { face:'1' }, true);
   });
 };
 // 얼굴로 누구인지 확인한 뒤: 출근 / 퇴근 중 고르기 (지금 상태에 맞는 쪽이 기본)
@@ -695,7 +700,7 @@ function fastPunch(s, t, cred){
   if (op === 'out' && !working) return showFail('오늘 출근 기록이 없어요');
   var type = op === 'in' ? '출근' : op === 'out' ? '퇴근' : working ? '퇴근' : '출근';
   var now = new Date(), inMe = view === 'me';
-  var pre = { name:s.name, type:type, time:hm(now), pending:true };
+  var pre = { name:s.name, type:type, time:hm(now), pending:true, face:!!t.face };
   if (type === '퇴근' && s.firstIn) pre.since = s.firstIn;
   showResult(pre, op, inMe);
   // 화면 상태도 바로 바꿔 두기 (서버 응답 오면 다시 맞춤)
@@ -706,13 +711,13 @@ function fastPunch(s, t, cred){
   if (cred.pin) q.pin = cred.pin; else q.face = '1';
   api(q).then(function(j){
     if (!j.ok) { closeResult(false); showFail('기록하지 못했어요 · ' + (j.error || '오류')); load(); return; }
-    fillResult(j, op);
+    j.face = pre.face; fillResult(j, op);
     load(); if (inMe) refreshMe();
   }).catch(function(){ closeResult(false); showFail('네트워크 오류로 기록하지 못했어요 · 다시 해 주세요'); load(); });
 }
 // 이미 출근한 사람이 다시 출근: 기록은 그대로, 인증만 하고 홈/대시보드 고르기
 function showAlreadyIn(s){
-  showResult({ name:s.name, type:'출근', time:s.firstIn || s.since, already:true }, 'in', view === 'me');
+  showResult({ name:s.name, type:'출근', time:'', already:true }, 'in', view === 'me');
 }
 function showFail(msg){
   clearInterval(resT);
@@ -747,7 +752,7 @@ function showResult(j, op, inMe){
   fillResult(j, op);
   resWho = j.name;
   // 출근하면: 홈으로 / 대시보드로 고르기
-  var choose = inn; // 출근이면 언제나 홈 / 대시보드 고르기
+  var choose = inn && !j.face; // 출근이면 홈 / 대시보드 고르기 (얼굴로 했으면 바로 홈)
   show($('#rBtns'), choose);
   beep(inn ? 880 : 660, .15); setTimeout(function(){ beep(inn ? 1320 : 990, .15); }, 160);
   resHome = true; startResultTimer(choose ? 10 : 1); // 완료는 1초 뒤 홈으로 (출근은 홈/대시보드 고를 시간)
@@ -755,11 +760,11 @@ function showResult(j, op, inMe){
 function fillResult(j, op){
   if (!$('#result').classList.contains('open') || $('#result').classList.contains('fail')) return;
   var inn = j.type === '출근';
-  $('#rTitle').textContent = j.already ? '인증 완료' : j.dup ? '이미 ' + j.type + ' 기록됨' : op === 'back' ? '사무실 복귀' : j.type + ' 완료';
+  $('#rTitle').textContent = j.face ? j.type + '이 완료되었습니다' : j.already ? '인증 완료' : j.dup ? '이미 ' + j.type + ' 기록됨' : op === 'back' ? '사무실 복귀' : j.type + ' 완료';
   $('#rTime').textContent = j.time;
   var msg = '<b>' + esc(j.name) + '</b>님 ';
   if (op === 'back') msg += '다시 사무실 근무로 바꿨어요';
-  else if (j.already) msg += '이미 출근한 상태예요 (' + esc(j.time) + ' 출근)<br>어디로 갈까요?';
+  else if (j.already) msg += '이미 출근한 상태예요<br>어디로 갈까요?';
   else if (inn) {
     msg += '오늘도 좋은 하루 보내세요';
     if (j.lateMin > 0) msg += '<br><span class="late">정규 출근보다 ' + dur(j.lateMin) + ' 늦었어요</span>';
