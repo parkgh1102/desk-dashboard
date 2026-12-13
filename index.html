@@ -48,7 +48,17 @@ button:active{transform:scale(.96);opacity:.85}
 /* 시계 */
 #clock{display:flex;flex-direction:column;flex:1 1 auto;padding:.8rem 1.05rem 1rem}
 .tools{display:flex;align-items:center;gap:.45rem}
-.kioskHome{background:#2f6fe4;color:#fff;border:none;border-radius:12px;height:2.6rem;padding:0 1rem;font-size:1.05rem;font-weight:800;white-space:nowrap;flex:none}
+.kioskHome{background:linear-gradient(135deg,#3b7cf0,#2f6fe4);color:#fff;border:none;border-radius:14px;height:3.4rem;padding:0 1.1rem 0 .8rem;display:flex;align-items:center;gap:.55rem;white-space:nowrap;flex:none;box-shadow:0 4px 14px rgba(47,111,228,.32);font-family:inherit}
+.kioskHome .hi{font-size:1.6rem;line-height:1}
+.kioskHome .ht{display:flex;flex-direction:column;align-items:flex-start;line-height:1.15}
+.kioskHome .ht b{font-size:1.05rem;font-weight:800}
+.kioskHome .ht small{font-size:.78rem;opacity:.85;font-weight:600}
+.kioskHome:active{transform:scale(.97)}
+/* 위쪽 도구 버튼: 아이콘 + 이름, 같은 크기 */
+#clock .tools .iconbtn{width:3.4rem;height:3.4rem;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.15rem;font-size:1.35rem}
+#clock .tools .iconbtn::after{content:attr(data-l);font-size:.62rem;font-weight:700;color:var(--dim);letter-spacing:-.02em}
+#clock .tools .iconbtn:active{transform:scale(.95)}
+#clock .tools #sync{display:flex;flex-direction:column;line-height:1.25;font-size:.72rem}
 .tools .sp{flex:1}
 #sync{font-size:.8rem;color:var(--dim)}
 #sync.err{color:var(--warn)}
@@ -481,10 +491,10 @@ body.portrait #clock{flex:none}
         <span id="sync"></span>
         <span class="sp"></span>
         <button class="iconbtn hide" id="modeBtn" title="회사/집 모드 전환">🏢</button>
-        <button class="iconbtn" id="themeBtn" title="다크/라이트 전환">☀︎</button>
-        <button class="iconbtn" id="busBtn" title="버스 노선 검색">🚌</button>
-        <button class="iconbtn" id="refreshBtn" title="새로고침">⟳</button>
-        <button class="iconbtn" id="gear" title="설정">⚙︎</button>
+        <button class="iconbtn" id="themeBtn" title="다크/라이트 전환" data-l="화면">☀︎</button>
+        <button class="iconbtn" id="busBtn" title="버스 노선 검색" data-l="버스">🚌</button>
+        <button class="iconbtn" id="refreshBtn" title="새로고침" data-l="새로고침">⟳</button>
+        <button class="iconbtn" id="gear" title="설정" data-l="설정">⚙︎</button>
       </div>
       <div id="time">--:--</div>
       <div id="date"></div>
@@ -2709,7 +2719,7 @@ function renderOil(){
   var b = document.createElement('button');
   b.type = 'button'; b.id = 'kioskHome';
   var who = ''; try { who = sessionStorage.getItem('kioskWho') || ''; } catch (e) {}
-  b.textContent = '🏠 출퇴근 홈' + (who ? ' · ' + who : '');
+  b.innerHTML = '<span class="hi">🏠</span><span class="ht"><b>출퇴근 홈</b>' + (who ? '<small>' + esc(who) + '님 사용 중</small>' : '<small>처음 화면으로</small>') + '</span>';
   b.className = 'kioskHome';
   var tools = document.querySelector('#clock .tools');
   tools.insertBefore(b, tools.firstChild); // 맨 위 첫 칸
