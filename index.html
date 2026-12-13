@@ -226,6 +226,7 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 #pForm{display:flex;gap:.5rem;margin-top:.5rem}
 #pForm input{min-width:0;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:0 .8rem;height:2.5rem;font-size:.95rem;outline:none}
 #pInv{flex:1.3}#pMemo{flex:1}
+#pCo{flex:.9;min-width:0;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:0 .5rem;height:2.5rem;font:inherit;font-size:.9rem;color:var(--text);outline:none}
 #pForm input:focus{border-color:var(--accent)}
 
 /* 설정 */
@@ -316,6 +317,11 @@ body.portrait #clock{flex:none}
       <div id="pList"></div>
       <form id="pForm" autocomplete="off">
         <input id="pInv" inputmode="numeric" placeholder="송장번호" maxlength="20">
+        <select id="pCo" title="택배사">
+          <option value="">택배사 자동</option><option>CJ대한통운</option><option>롯데택배</option><option>한진택배</option><option>우체국택배</option>
+          <option>로젠택배</option><option>경동택배</option><option>대신택배</option><option>일양로지스</option><option>합동택배</option>
+          <option>CU편의점택배</option><option>GS Postbox 택배</option>
+        </select>
         <input id="pMemo" placeholder="메모 (선택)" maxlength="40">
         <button class="btn" type="submit">추가</button>
       </form>
@@ -1223,7 +1229,7 @@ function renderParcels(){
   var html = parcelErr && parcelErr !== 'not-configured' ? '<div class="terr">⚠ ' + esc(parcelErr) + '</div>' : '';
   html += list.length ? list.map(function(x){
     var lv = +x.level || 0, cls = 'pc' + (x.done ? ' done' : lv === 5 ? ' out' : '');
-    var st = x.error ? '조회 실패' : (x.done ? '배송완료' : (PLEVEL[lv] || x.status || '조회 중'));
+    var st = x.pending ? '조회 중…' : x.error ? '조회 실패' : (x.done ? '배송완료' : (PLEVEL[lv] || x.status || '조회 중'));
     var tm = x.time ? String(x.time).slice(5, 16).replace('-', '/') : '';
     var detail = x.error ? x.error : [x.company, x.status !== st ? x.status : '', x.where, tm].filter(Boolean).join(' · ');
     var bar = '';
@@ -1244,11 +1250,13 @@ $('#pList').addEventListener('click', function(ev){
 });
 $('#pForm').addEventListener('submit', function(ev){
   ev.preventDefault();
-  var inv = $('#pInv').value.replace(/\D/g, ''), memo = $('#pMemo').value.trim();
-  if (inv.length < 9) { $('#pInv').focus(); return; }
-  $('#pInv').value = ''; $('#pMemo').value = ''; $('#pInv').blur(); $('#pMemo').blur();
-  (parcels = parcels || []).push({ inv:inv, memo:memo, level:0, status:'조회 중' }); renderParcels();
-  loadParcels({ op:'add', inv:inv, memo:memo });
+  var inv = $('#pInv').value.replace(/\D/g, ''), memo = $('#pMemo').value.trim(), co = $('#pCo').value;
+  if (inv.length < 9 || inv.length > 15) { parcelErr = '송장번호는 숫자 9~15자리예요'; renderParcels(); $('#pInv').focus(); return; }
+  $('#pInv').value = ''; $('#pMemo').value = ''; $('#pCo').value = ''; $('#pInv').blur(); $('#pMemo').blur();
+  parcelErr = null;
+  (parcels = parcels || []).push({ inv:inv, memo:memo, company:co, level:0, status:'조회 중', pending:true }); renderParcels();
+  // 추가는 바로 끝나고, 택배사 조회는 이어지는 목록 요청에서 (느릴 수 있음)
+  loadParcels({ op:'add', inv:inv, memo:memo, company:co }).then(function(){ setTimeout(loadParcels, 1500); });
 });
 
 /* ---------- 번인 방지 ---------- */

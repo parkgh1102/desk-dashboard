@@ -458,7 +458,7 @@ function stGet_(path, q) {
 function track_(inv, code, company) {
   // 시트 C열에 택배사 이름을 적어 두면 그 택배사로만 조회
   if (!code && company) { const c = companyCode_(company); if (c) code = c; }
-  const tries = code ? [{ Code: code, Name: company || '' }] : ((stGet_('recommend', { t_invoice: inv }).Recommend) || []).slice(0, 4);
+  const tries = code ? [{ Code: code, Name: company || '' }] : ((stGet_('recommend', { t_invoice: inv }).Recommend) || []).slice(0, 3);
   let lastErr = '택배사를 찾지 못했어요';
   for (let i = 0; i < tries.length; i++) {
     const j = stGet_('trackingInfo', { t_code: tries[i].Code, t_invoice: inv });
@@ -506,15 +506,16 @@ function parcelOp_(p) {
     const idx = rows.findIndex(r => String(r[0]).replace(/\D/g, '') === inv);
     if (p.op === 'add') {
       if (inv.length < 9 || inv.length > 15) return { ok: false, error: '송장번호는 숫자 9~15자리예요' };
-      if (idx < 0) sh.appendRow([inv, String(p.memo || '').slice(0, 40), '', '', '', '']);
+      if (idx < 0) sh.appendRow([inv, String(p.memo || '').slice(0, 40), String(p.company || '').slice(0, 30), '', '', '']);
     } else if (p.op === 'del') {
       if (idx >= 0) sh.deleteRow(idx + 2);
     }
   } finally { lock.releaseLock(); }
-  return { ok: true, items: parcels_(sh) };
+  // 추가·삭제는 바로 응답 (택배사 조회는 느릴 수 있어서 다음 목록 요청 때 함)
+  return { ok: true, items: parcels_(sh, p.op === 'add' || p.op === 'del') };
 }
 
-function parcels_(sh) {
+function parcels_(sh, noFetch) {
   const n = sh.getLastRow();
   if (n < 2) return [];
   const rows = sh.getRange(2, 1, n - 1, 6).getValues();
@@ -532,6 +533,7 @@ function parcels_(sh) {
 
     let it = cache.get('pc_' + inv);
     if (it) { out.push(JSON.parse(it)); return; }
+    if (noFetch) { out.push({ inv: inv, memo: memo, company: String(r[2] || ''), status: '조회 중', level: 0, pending: true }); return; }
     // 송장당 하루 조회 수 제한 (캐시가 일찍 비워져도 한도를 넘지 않게)
     const nk = 'pcn_' + inv + '_' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd');
     const cnt = +(cache.get(nk) || 0);
