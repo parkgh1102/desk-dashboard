@@ -5,7 +5,8 @@
  *  - 직원 : 이름 | PIN(4자리) | 시급(원) | 사용(체크)
  *  - 기록 : 시각 | 이름 | 구분(출근/퇴근) | 단말기 | 비고   ← 관리자가 직접 고쳐도 됩니다
  *  - 설정 : 정규 출퇴근 시각, 점심, 가산율 등
- *  - 휴일 : 날짜 | 이름  (주말은 자동, 공휴일은 setup 때 구글 캘린더에서 가져옴)
+ *  - 휴일 : 날짜 | 이름  (일요일은 자동, 공휴일은 setup 때 구글 캘린더에서 가져옴)
+ *    토요일은 '토요일 정규 퇴근'(기본 14:00) 이후가 연장근무
  *  - YYYY-MM 집계 : 메뉴 [근태 → 집계]로 생성
  *
  * 설정 방법은 attendance/SETUP.md 참고.
@@ -16,7 +17,8 @@ const TZ = 'Asia/Seoul';
 const DEFAULT_SETTINGS = [
   ['회사명', '우리 회사', '단말기 화면 위에 표시'],
   ['정규 출근', '09:00', ''],
-  ['정규 퇴근', '18:00', '이 시각 이후 근무가 연장근무'],
+  ['정규 퇴근', '18:00', '평일: 이 시각 이후 근무가 연장근무'],
+  ['토요일 정규 퇴근', '14:00', '토요일: 이 시각 이후가 연장근무 (비우면 토요일 전체를 휴일근무로 계산)'],
   ['점심 시작', '12:00', '근무시간에서 빠짐'],
   ['점심 끝', '13:00', ''],
   ['연장 인정 단위(분)', 30, '하루 연장시간을 이 단위로 내림 (예: 30 → 47분은 30분)'],
@@ -59,6 +61,7 @@ function settings_() {
     company: String(s['회사명'] || ''),
     start: hm_(s['정규 출근'], 540),
     end: hm_(s['정규 퇴근'], 1080),
+    satEnd: ('토요일 정규 퇴근' in s) ? (String(s['토요일 정규 퇴근']).trim() ? hm_(s['토요일 정규 퇴근'], 840) : null) : 840,
     lunchS: hm_(s['점심 시작'], 720),
     lunchE: hm_(s['점심 끝'], 780),
     unit: Math.max(1, num('연장 인정 단위(분)', 30)),
@@ -160,12 +163,12 @@ function punch_(p) {
       const firstIn = mine.filter(r => r.type === '출근')[0];
       if (firstIn) {
         res.since = clock_(firstIn.t);
-        const ot = overtimeOf_(minOfDay_(firstIn.t), minOfDay_(now), st, isHoliday_(now));
+        const ot = overtimeOf_(minOfDay_(firstIn.t), minOfDay_(now), st, kindOf_(now, st));
         res.workMin = ot.work; res.otMin = Math.floor(ot.ot / st.unit) * st.unit; res.holiday = ot.holiday; // 집계와 같은 단위로 내림
       }
     } else {
       const m = minOfDay_(now);
-      if (!isHoliday_(now) && m > st.start && !mine.length) res.lateMin = m - st.start;
+      if (kindOf_(now, st) !== 'holiday' && m > st.start && !mine.length) res.lateMin = m - st.start;
     }
     return res;
   } finally {
@@ -178,19 +181,27 @@ function minOfDay_(d) { const s = clock_(d).split(':'); return (+s[0]) * 60 + (+
 /* ---------- 계산 ---------- */
 function overlap_(a1, a2, b1, b2) { return Math.max(0, Math.min(a2, b2) - Math.max(a1, b1)); }
 
-// 한 구간(s~e, 하루 중 분)의 근무·연장·야간
-function overtimeOf_(s, e, st, holiday) {
+// 날짜 구분: 'holiday'(일요일·휴일 탭) | 'sat'(토요일, 토요일 정규 퇴근이 있을 때) | 'weekday'
+function kindOf_(d, st) {
+  if (isHoliday_(d)) return 'holiday';
+  const wd = +Utilities.formatDate(d, TZ, 'u');
+  if (wd === 6) return st.satEnd == null ? 'holiday' : 'sat';
+  return 'weekday';
+}
+
+// 한 구간(s~e, 하루 중 분)의 근무·연장·야간. 토요일은 점심 공제 없이 토요일 정규 퇴근 이후가 연장
+function overtimeOf_(s, e, st, kind) {
   if (e < s) e = s;
-  const work = (e - s) - overlap_(s, e, st.lunchS, st.lunchE);
+  const holiday = kind === 'holiday', sat = kind === 'sat';
+  const work = (e - s) - (sat ? 0 : overlap_(s, e, st.lunchS, st.lunchE));
   const night = overlap_(s, e, 22 * 60, 24 * 60) + overlap_(s, e, 0, 6 * 60);
-  const ot = holiday ? 0 : overlap_(s, e, st.end, 24 * 60);
+  const ot = holiday ? 0 : overlap_(s, e, sat ? st.satEnd : st.end, 24 * 60);
   return { work: work, night: night, ot: ot, holiday: holiday };
 }
 
 let holidayCache_ = null;
 function isHoliday_(d) {
-  const wd = +Utilities.formatDate(d, TZ, 'u'); // 1=월 … 7=일
-  if (wd >= 6) return true;
+  if (+Utilities.formatDate(d, TZ, 'u') === 7) return true; // 일요일 (토요일은 kindOf_에서 처리)
   if (!holidayCache_) {
     holidayCache_ = {};
     const sh = book_().getSheetByName('휴일');
@@ -231,7 +242,7 @@ function buildReport_(month) {
   }).forEach(k => {
     const list = groups[k];
     const name = list[0].name, d = list[0].t;
-    const holiday = isHoliday_(d);
+    const kind = kindOf_(d, st), holiday = kind === 'holiday';
     let open = null, work = 0, ot = 0, night = 0;
     const notes = [];
     list.forEach(r => {
@@ -239,7 +250,7 @@ function buildReport_(month) {
       if (r.type === '출근') { if (open) notes.push('퇴근 누락(' + clock_(open.t) + ')'); open = r; }
       else if (r.type === '퇴근') {
         if (!open) { notes.push('출근 누락(' + clock_(r.t) + ')'); return; }
-        const x = overtimeOf_(minOfDay_(open.t), minOfDay_(r.t), st, holiday);
+        const x = overtimeOf_(minOfDay_(open.t), minOfDay_(r.t), st, kind);
         work += x.work; ot += x.ot; night += x.night; open = null;
       }
     });
@@ -354,10 +365,22 @@ function setup() {
     sh.setColumnWidth(1, 200); sh.setColumnWidth(3, 360);
   });
   mk_(ss, '휴일', ['날짜', '이름'], sh => { sh.getRange('A2:A').setNumberFormat('yyyy-mm-dd'); });
+  addMissingSettings_(ss.getSheetByName('설정'));
   const first = ss.getSheets()[0];
   if (first.getName() !== '직원' && first.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(first);
   importHolidays();
   Logger.log('준비 완료: ' + ss.getUrl());
+}
+
+// 예전 버전으로 만든 설정 탭에 새 항목을 추가
+function addMissingSettings_(sh) {
+  const have = sh.getDataRange().getValues().map(r => String(r[0]).trim());
+  DEFAULT_SETTINGS.forEach(r => {
+    if (have.indexOf(r[0]) >= 0) return;
+    const row = sh.getLastRow() + 1;
+    sh.getRange(row, 2).setNumberFormat('@');
+    sh.getRange(row, 1, 1, 3).setValues([[r[0], String(r[1]), r[2]]]);
+  });
 }
 
 function mk_(ss, name, header, init) {
