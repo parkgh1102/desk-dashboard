@@ -1449,7 +1449,7 @@ function renderAgenda(){
   var box = $('#agList');
   if (!cfg.scriptUrl) {
     $('#acGrid').innerHTML = '';
-    box.innerHTML = '<div class="hint">구글 캘린더를 연결하면 달력과 일정이 여기에 표시돼요.<br><button class="btn ghost" id="hintSet">설정 열기</button></div>';
+    box.innerHTML = '<div class="hint">설정에서 Apps Script를 연결하면 달력과 일정이 여기에 표시돼요.<br><button class="btn ghost" id="hintSet">설정 열기</button></div>';
     var hb = $('#hintSet'); if (hb) hb.onclick = openSettings;
     return;
   }

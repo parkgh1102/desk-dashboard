@@ -74,12 +74,9 @@ function calendar_() {
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const end = new Date(start.getTime() + 7 * 86400000); // 오늘부터 일주일
 
-  const events = googleEvents_(start, end);
-  let kakao = null;
-  if (kakaoReady_()) {
-    kakao = { ok: true };
-    try { kakaoEvents_(start, end).forEach(ev => events.push(ev)); } catch (err) { kakao = { ok: false, error: String(err.message || err) }; }
-  }
+  // 일정은 대시보드에서 넣은 것만 (구글·카카오 캘린더는 가져오지 않음)
+  const events = dashEvents_(start, end);
+  const kakao = null;
   events.sort((a, b) => a.start < b.start ? -1 : 1);
 
   let unread = null;
@@ -123,37 +120,74 @@ const EV_COLORS = { '1': '#7986cb', '2': '#33b679', '3': '#8e24aa', '4': '#e67c7
 function ymdParts_(s) { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? [+m[1], +m[2] - 1, +m[3]] : null; }
 function hmParts_(s) { const m = String(s || '').match(/^(\d{1,2}):(\d{2})$/); return m ? [+m[1], +m[2]] : null; }
 function clearMonth_(y, mo) { CacheService.getScriptCache().remove('month_' + y + '_' + mo); }
+// 대시보드 일정은 시트 '일정' 탭에 저장 (폰 시트 앱에서도 보고 고칠 수 있음)
+const EVENT_TAB = '일정';
+function eventSheet_() {
+  return tab_(EVENT_TAB, ['내용', '시작일', '종료일', '종일', '시작', '끝', '색(1~11)', '장소', '메모', 'ID'], sh => {
+    sh.getRange('B2:G1000').setNumberFormat('@');
+    sh.getRange('D2:D1000').setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
+  });
+}
+function cellYmd_(v) { return v instanceof Date ? Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(v || '').trim(); }
+function cellHm_(v) { return v instanceof Date ? Utilities.formatDate(v, Session.getScriptTimeZone(), 'HH:mm') : String(v || '').trim(); }
+function dashEvents_(start, end) {
+  const sh = eventSheet_();
+  if (!sh || sh.getLastRow() < 2) return [];
+  const out = [];
+  sh.getRange(2, 1, sh.getLastRow() - 1, 10).getValues().forEach(r => {
+    const title = String(r[0] || '').trim(), d = ymdParts_(cellYmd_(r[1])), d2 = ymdParts_(cellYmd_(r[2])) || d;
+    if (!title || !d) return;
+    const allDay = r[3] === true || String(r[3]).toUpperCase() === 'TRUE' || !hmParts_(cellHm_(r[4]));
+    let a, b;
+    if (allDay) { a = new Date(d[0], d[1], d[2]); b = new Date(d2[0], d2[1], d2[2] + 1); }
+    else {
+      const t = hmParts_(cellHm_(r[4])), t2 = hmParts_(cellHm_(r[5]));
+      a = new Date(d[0], d[1], d[2], t[0], t[1]);
+      b = t2 ? new Date(d2[0], d2[1], d2[2], t2[0], t2[1]) : new Date(a.getTime() + 3600000);
+      if (b <= a) b = new Date(a.getTime() + 3600000);
+    }
+    if (b <= start || a >= end) return;
+    out.push({ id: String(r[9] || ''), rec: false, title: title, start: a.toISOString(), end: b.toISOString(), allDay: allDay,
+      color: EV_COLORS[String(r[6]).trim()] || EV_COLORS['9'], location: String(r[7] || ''), desc: String(r[8] || '').slice(0, 300) });
+  });
+  return out;
+}
 function evAdd_(p) {
   const title = String(p.title || '').trim().slice(0, 120);
   const d = ymdParts_(p.date), d2 = ymdParts_(p.endDate || p.date);
   if (!title) return { ok: false, error: '내용을 입력하세요' };
   if (!d || !d2) return { ok: false, error: '날짜가 올바르지 않아요' };
-  const cal = CalendarApp.getDefaultCalendar();
-  const opt = {}; if (p.desc) opt.description = String(p.desc).slice(0, 1000); if (p.loc) opt.location = String(p.loc).slice(0, 200);
-  let ev;
-  if (String(p.allDay) === '1') {
-    const a = new Date(d[0], d[1], d[2]), b = new Date(d2[0], d2[1], d2[2] + 1);
-    if (b <= a) return { ok: false, error: '끝나는 날이 시작일보다 빨라요' };
-    ev = b - a > 86400000 * 1.5 ? cal.createAllDayEvent(title, a, b, opt) : cal.createAllDayEvent(title, a, opt);
-  } else {
+  const allDay = String(p.allDay) === '1';
+  if (new Date(d2[0], d2[1], d2[2]) < new Date(d[0], d[1], d[2])) return { ok: false, error: '종료일이 시작일보다 빨라요' };
+  if (!allDay) {
     const s = hmParts_(p.start), e = hmParts_(p.end);
     if (!s) return { ok: false, error: '시작 시각이 올바르지 않아요' };
-    const a = new Date(d[0], d[1], d[2], s[0], s[1]);
-    const b = e ? new Date(d2[0], d2[1], d2[2], e[0], e[1]) : new Date(a.getTime() + 3600000);
-    if (b <= a) return { ok: false, error: '끝나는 시각이 시작보다 늦어야 해요' };
-    ev = cal.createEvent(title, a, b, opt);
+    if (e && String(p.endDate || p.date) === String(p.date) && e[0] * 60 + e[1] <= s[0] * 60 + s[1]) return { ok: false, error: '끝나는 시각이 시작보다 늦어야 해요' };
   }
-  if (EV_COLORS[String(p.color || '')]) ev.setColor(String(p.color));
+  const sh = eventSheet_();
+  if (!sh) return { ok: false, error: '시트가 연결되지 않았어요 (SHEET_ID)' };
+  const id = Utilities.getUuid().slice(0, 8);
+  const lock = LockService.getScriptLock(); lock.waitLock(10000);
+  try {
+    sh.appendRow([title, String(p.date), String(p.endDate || p.date), allDay, allDay ? '' : String(p.start || ''), allDay ? '' : String(p.end || ''),
+      EV_COLORS[String(p.color || '')] ? String(p.color) : '9', String(p.loc || '').slice(0, 200), String(p.desc || '').slice(0, 1000), id]);
+  } finally { lock.releaseLock(); }
   clearMonth_(d[0], d[1]); clearMonth_(d2[0], d2[1]);
-  return { ok: true, id: ev.getId() };
+  return { ok: true, id: id };
 }
 function evDel_(p) {
-  const ev = CalendarApp.getEventById(String(p.id || ''));
-  if (!ev) return { ok: false, error: '일정을 찾지 못했어요' };
-  try { if (ev.isRecurringEvent()) return { ok: false, error: '반복 일정은 구글 캘린더에서 지워 주세요' }; } catch (_) {}
-  const s = ev.getStartTime(), e = ev.getEndTime();
-  ev.deleteEvent();
-  clearMonth_(s.getFullYear(), s.getMonth()); clearMonth_(e.getFullYear(), e.getMonth());
+  const id = String(p.id || '').trim(), sh = eventSheet_();
+  if (!id || !sh || sh.getLastRow() < 2) return { ok: false, error: '일정을 찾지 못했어요' };
+  const lock = LockService.getScriptLock(); lock.waitLock(10000);
+  try {
+    const ids = sh.getRange(2, 10, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0]).trim());
+    const i = ids.indexOf(id);
+    if (i < 0) return { ok: false, error: '일정을 찾지 못했어요' };
+    const row = sh.getRange(i + 2, 1, 1, 3).getValues()[0];
+    sh.deleteRow(i + 2);
+    const a = ymdParts_(cellYmd_(row[1])), b = ymdParts_(cellYmd_(row[2])) || a;
+    if (a) clearMonth_(a[0], a[1]); if (b) clearMonth_(b[0], b[1]);
+  } finally { lock.releaseLock(); }
   return { ok: true };
 }
 
@@ -166,8 +200,7 @@ function month_(p) {
   const hit = cache.get(ck);
   if (hit) return JSON.parse(hit);
   const start = new Date(y, mo, 1), end = new Date(y, mo + 1, 1);
-  const events = googleEvents_(start, end).map(e => ({ id: e.id, rec: e.rec, title: e.title, start: e.start, end: e.end, allDay: e.allDay, color: e.color, location: e.location, desc: e.desc }));
-  if (kakaoReady_()) { try { kakaoEvents_(start, end).forEach(e => events.push({ title: e.title, start: e.start, end: e.end, allDay: e.allDay, color: e.color })); } catch (_) {} }
+  const events = dashEvents_(start, end);
   events.sort((a, b) => a.start < b.start ? -1 : 1);
   const holidays = {};
   try {
