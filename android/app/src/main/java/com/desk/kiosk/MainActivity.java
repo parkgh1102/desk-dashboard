@@ -103,7 +103,7 @@ public class MainActivity extends Activity {
         }
 
         setupDeviceOwner();
-        web.loadUrl(homeUrl());
+        if (!openFromIntent(getIntent())) web.loadUrl(homeUrl());
         Updater.scheduleCheck(this, false);
     }
 
@@ -121,6 +121,23 @@ public class MainActivity extends Activity {
         try {
             dpm.setGlobalSetting(admin, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, "7");
         } catch (Exception ignored) { }
+    }
+
+    /** PC에서 'adb shell am start -n com.desk.kiosk/.MainActivity -d <주소>' 로 설정 링크를 한 번 열기 (저장은 안 함) */
+    boolean openFromIntent(Intent i) {
+        if (i == null || i.getData() == null) return false;
+        String u = i.getDataString();
+        if (u == null || !u.startsWith("https://parkgh1102.github.io/")) return false;
+        showingError = false;
+        web.loadUrl(u);
+        return true;
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        openFromIntent(i);
     }
 
     @Override
