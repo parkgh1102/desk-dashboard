@@ -579,6 +579,8 @@ $('#faceAny').onclick = function(){
   faceIdentify(function(name){
     var s = byName(name);
     if (mode === 'me') openMeLite(s.name);
+    // 오늘 이미 퇴근(조퇴)한 사람은 자동으로 다시 출근시키지 않고 물어봄
+    else if (s.state === 'out') chooseAfterFace(s);
     else runTask(s, { kind:'punch', op:naturalOp(s), face:true }, { face:'1' }, true);
   });
 };
@@ -587,10 +589,10 @@ var chT = null;
 function chooseAfterFace(s){
   var working = s.state === 'in';
   $('#chTitle').textContent = s.name + '님';
-  $('#chSub').textContent = working ? '지금 ' + (s.detail === 'field' ? '외근' : '근무') + ' 중이에요 (' + (s.since || '') + ' 출근)' : s.state === 'out' ? '오늘 ' + s.since + ' 퇴근했어요' : '아직 출근 전이에요';
+  $('#chSub').textContent = working ? '지금 ' + (s.detail === 'field' ? '외근' : '근무') + ' 중이에요' : s.state === 'out' ? '오늘 이미 ' + (s.detail === 'early' ? '조퇴' : '퇴근') + '했어요 · 다시 출근할까요?' : '아직 출근 전이에요';
   $('#chBtns').innerHTML =
     '<button type="button" data-op="in" class="' + (working ? '' : 'in') + '"' + (working ? ' disabled' : '') + '>☀️ 출근<small>' + (working ? '이미 출근함' : s.state === 'out' ? '다시 출근' : '지금 출근') + '</small></button>' +
-    '<button type="button" data-op="out" class="' + (working ? 'out' : '') + '"' + (working ? '' : ' disabled') + '>🌙 퇴근<small>' + (working ? '지금 퇴근' : '출근 기록 없음') + '</small></button>';
+    '<button type="button" data-op="out" class="' + (working ? 'out' : '') + '"' + (working ? '' : ' disabled') + '>🌙 퇴근<small>' + (working ? '지금 퇴근' : s.state === 'out' ? '이미 퇴근함' : '출근 기록 없음') + '</small></button>';
   $('#choose').className = 'modal open';
   clearTimeout(chT); chT = setTimeout(closeChoose, 20000);
   chooseAfterFace.s = s;
@@ -615,7 +617,8 @@ var OPNAME = { auto:'', in:'출근', out:'퇴근', early:'조퇴', field:'외근
 })();
 function taskLabel(s, t){
   if (t.kind === 'auth') return '내 근무 기록 보기';
-  if (t.kind === 'punch') return t.op === 'auto' ? (s.state === 'in' ? '퇴근' : '출근') + ' 기록' : OPNAME[t.op] + ' 처리';
+  if (t.kind === 'punch') return t.op === 'auto' ? (s.state === 'in' ? '퇴근' : '출근') + ' 기록' :
+    t.op === 'in' && s.state === 'out' ? '⚠ 오늘 이미 ' + (s.detail === 'early' ? '조퇴' : '퇴근') + '함 · 다시 출근 처리' : OPNAME[t.op] + ' 처리';
   if (t.kind === 'reserve') return t.label + ' 예약';
   if (t.kind === 'unreserve') return '예약 취소';
   if (t.kind === 'faceSet') return '얼굴 등록';
@@ -714,7 +717,7 @@ function fastPunch(s, t, cred){
   closePin();
   var working = s.state === 'in', op = t.op;
   if (op === 'in' && working) return showAlreadyIn(s);
-  if (op === 'out' && !working) return showFail('오늘 출근 기록이 없어요');
+  if (op === 'out' && !working) return showFail(s.state === 'out' ? '오늘 이미 ' + (s.detail === 'early' ? '조퇴' : '퇴근') + ' 처리됐어요' : '오늘 출근 기록이 없어요');
   var type = op === 'in' ? '출근' : op === 'out' ? '퇴근' : working ? '퇴근' : '출근';
   var now = new Date(), inMe = view === 'me';
   var pre = { name:s.name, type:type, time:hm(now), pending:true, face:!!t.face };
