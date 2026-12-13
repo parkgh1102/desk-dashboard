@@ -173,6 +173,8 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 
 /* 사무실 */
 .ofl{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.5rem}
+.ofp.lock{cursor:default}
+.ofp.mine{outline:2px solid var(--accent);outline-offset:1px}
 .ompd{display:flex;justify-content:center;gap:1rem;margin:1rem 0}
 .ompd i{width:1rem;height:1rem;border-radius:50%;border:2px solid var(--dim)}
 .ompd i.on{background:var(--accent);border-color:var(--accent)}
@@ -2133,7 +2135,8 @@ function renderOffice(){
   // 보안: 시각은 숨기고 상태만 (출근 · 퇴근 · 조퇴 · 외근 · 휴가 · 반차)
   $('#ofList').innerHTML = st.length ? st.slice().sort(function(a, b){ return (order[ofSt(a)] || 0) - (order[ofSt(b)] || 0); }).map(function(s){
     var k = ofSt(s);
-    return '<button type="button" class="ofp ' + k + '" data-name="' + esc(s.name) + '"><i class="ofd">' + (OF_ICON[k] || '⚪') + '</i><b>' + esc(s.name) + '</b>' + (s.bday === md ? '🎂' : '') + ' ' + OF_SHORT[k] + '</button>';
+    var mine = !!cfg.attName && s.name === cfg.attName; // 대시보드를 쓰고 있는 본인만 누를 수 있음
+    return '<button type="button" class="ofp ' + k + (mine ? ' mine' : ' lock') + '" data-name="' + esc(s.name) + '"' + (mine ? '' : ' disabled') + '><i class="ofd">' + (OF_ICON[k] || '⚪') + '</i><b>' + esc(s.name) + '</b>' + (s.bday === md ? '🎂' : '') + ' ' + OF_SHORT[k] + '</button>';
   }).join('') : '<div class="empty">직원 탭에 등록된 사람이 없어요</div>';
 }
 
@@ -2144,7 +2147,7 @@ function ofSt(s){ var d = s.detail || s.state; d = OF_ICON[d] ? d : s.state; ret
 OF_ICON.pre = '⚪'; OF_ICON.off = '⚪'; OF_LABEL.pre = '출근 전'; OF_LABEL.off = '휴무'; OF_SHORT.pre = '출근 전'; OF_SHORT.off = '휴무';
 var ofSel = null, ofBusy = false;
 $('#ofList').addEventListener('click', function(ev){
-  var b = ev.target.closest('.ofp'); if (!b || !office) return;
+  var b = ev.target.closest('.ofp'); if (!b || !office || b.disabled || b.getAttribute('data-name') !== cfg.attName) return;
   var nm = b.getAttribute('data-name'), s = (office.staff || []).filter(function(x){ return x.name === nm; })[0]; if (!s) return;
   ofSel = nm;
   var k = ofSt(s);
