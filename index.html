@@ -1814,7 +1814,7 @@ function moveNightClock(){
 }
 $('#night').onclick = function(){
   // 출퇴근 단말기에서는 시계를 누르면 출퇴근 홈으로
-  if (KIOSK) { var back = ''; try { back = sessionStorage.getItem('kioskReturn') || ''; } catch (e) {} if (back) { location.href = back; return; } }
+  if (KIOSK) { var back = ''; try { back = sessionStorage.getItem('kioskReturn') || ''; } catch (e) {} if (back) { location.href = back + '?r=' + Date.now(); return; } }
   nightSnooze = Date.now() + 60e3; applyNight(); setTimeout(applyNight, 61e3); };
 
 /* ---------- 환율 (Frankfurter, 유럽중앙은행 기준 · 하루 1번 갱신) ---------- */
@@ -2738,7 +2738,7 @@ function renderOil(){
   b.className = 'kioskHome';
   var tools = document.querySelector('#clock .tools');
   tools.insertBefore(b, tools.firstChild); // 맨 위 첫 칸
-  function home(){ location.href = back; }
+  function home(){ location.href = back + (back.indexOf('?') < 0 ? '?r=' + Date.now() : ''); } // 캐시된 옛 화면 말고 새로
   b.onclick = home;
   // 출근한 사람은 대시보드를 자유롭게 · 아무도 안 만지고 10분이 지나면 출퇴근 화면으로
   var last = Date.now();

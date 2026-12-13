@@ -1404,17 +1404,29 @@ setInterval(function(){ if (!modalOpen()) load(); }, 60e3);
 // 화면 번인 방지로 살짝 이동
 setInterval(function(){ var x = (Math.random() * 6 - 3).toFixed(1), y = (Math.random() * 6 - 3).toFixed(1); $('#home').style.transform = 'translate(' + x + 'px,' + y + 'px)'; }, 180e3);
 // 새 버전이 올라오면 자동 새로고침 (홈 화면일 때만)
-var sig0 = null;
-function checkUpdate(){
-  if (!/^https?:/.test(location.protocol) || modalOpen() || view !== 'home') return;
+// 새 버전 확인: 지금 화면의 스타일·스크립트와 서버의 최신 파일을 비교 (캐시된 옛 화면으로 켜져도 바로 새로 불러옴)
+function codeSig(t){
+  t = String(t).replace(/\r/g, '');
+  var h = 0; for (var i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+  return t.length + ':' + h;
+}
+function pageCode(){ return [].map.call(document.querySelectorAll('style,script:not([src])'), function(e){ return e.textContent; }).join('\n'); }
+function htmlCode(t){ var out = [], re = /<(style|script)>([\s\S]*?)<\/\1>/g, m; while ((m = re.exec(t))) out.push(m[2]); return out.join('\n'); }
+var mySig = null;
+function checkUpdate(force){
+  if (!/^https?:/.test(location.protocol) || (!force && (modalOpen() || view !== 'home'))) return;
+  if (mySig === null) mySig = codeSig(pageCode());
   fetch(location.pathname + '?v=' + Date.now(), { cache:'no-store' }).then(function(r){ return r.ok ? r.text() : null; }).then(function(t){
     if (!t) return;
-    var h = 0; for (var i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
-    var s = t.length + ':' + h;
-    if (sig0 === null) sig0 = s; else if (s !== sig0) location.replace(location.pathname + '?r=' + Date.now());
+    if (codeSig(htmlCode(t)) === mySig) return;
+    // 다르면 새로 불러오기 (2분 안에 또 다르면 멈춤 — 무한 새로고침 방지)
+    var last = +(sessionStorage.getItem('updAt') || 0);
+    if (Date.now() - last < 120e3) return;
+    sessionStorage.setItem('updAt', String(Date.now()));
+    location.replace(location.pathname + '?r=' + Date.now());
   }).catch(function(){});
 }
-checkUpdate(); setInterval(checkUpdate, 30 * 60e3);
+setTimeout(function(){ checkUpdate(true); }, 3000); setInterval(checkUpdate, 10 * 60e3);
 document.addEventListener('visibilitychange', function(){ if (!document.hidden) { load(); checkUpdate(); } });
 // 전용 앱: 하루 한 번 앱 업데이트 확인 (새벽)
 if (K) setInterval(function(){ var d = new Date(); if (d.getHours() === 4 && d.getMinutes() === 0) { try { K.checkUpdate(false); } catch (e) {} } }, 60e3);
