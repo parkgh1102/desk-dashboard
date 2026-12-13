@@ -269,7 +269,7 @@ input,select{font:inherit;color:var(--text)}
       <div class="btns">
         <button type="button" class="hb hide" id="dashBtn" title="대시보드">🖥</button>
         <button type="button" class="hb" id="szBtn" title="글자 크기">가</button>
-        <button type="button" class="hb" id="gear" title="길게 누르면 설정">⚙</button>
+        <button type="button" class="hb" id="gear" title="설정">⚙</button>
       </div>
       <div class="pill" id="hCount">출근 0명</div>
     </div>
@@ -530,7 +530,7 @@ tick(); setInterval(tick, 1000);
 var staff = [], recent = [], company = '';
 function status(msg, err){ var el = $('#hCo'); el.textContent = msg || ''; el.className = 'ell' + (err ? ' err' : ''); }
 function load(){
-  if (!cfg.scriptUrl || !cfg.key) { render(); status('설정이 필요해요 · ⚙를 3초간 누르세요', true); return Promise.resolve(); }
+  if (!cfg.scriptUrl || !cfg.key) { render(); status('설정이 필요해요 · ⚙를 누르세요', true); return Promise.resolve(); }
   return api({ action:'init', device:cfg.device || '', devId:devId() }).then(function(j){
     if (!j.ok) throw new Error(j.error || '오류');
     staff = j.staff || []; recent = j.recent || []; company = j.company || ''; nightLoaded = true;
@@ -558,7 +558,7 @@ function render(){
   $('#who').innerHTML = working.length ? working.map(function(s){
     return '<button type="button" class="wb tap ' + (s.detail === 'field' ? 'field' : '') + '" data-n="' + esc(s.name) + '"><span class="av">' + esc(s.name.charAt(0)) + '</span>' +
       '<span class="tx"><b class="ell">' + esc(s.name) + (s.bdToday ? ' 🎂' : '') + '</b><small class="ell">' + esc(stShort(s)) + '</small></span></button>';
-  }).join('') : '<div class="empty">' + (staff.length ? '아직 출근한 사람이 없어요<br>「출 / 퇴근」을 눌러 출근하세요' : cfg.scriptUrl ? '구글 시트 "직원" 탭에 이름과 PIN을 넣어 주세요' : '단말기 설정이 필요해요<br>⚙를 3초간 누르세요') + '</div>';
+  }).join('') : '<div class="empty">' + (staff.length ? '아직 출근한 사람이 없어요<br>「출 / 퇴근」을 눌러 출근하세요' : cfg.scriptUrl ? '구글 시트 "직원" 탭에 이름과 PIN을 넣어 주세요' : '단말기 설정이 필요해요<br>⚙를 누르세요') + '</div>';
   if (view === 'names') renderNames();
 }
 $('#who').addEventListener('click', function(ev){
@@ -1254,13 +1254,8 @@ function beep(freq, len){
   } catch (e) {}
 }
 
-/* ---------- 설정: ⚙를 3초간 누르기 ---------- */
-var pressT = null, pressed = false;
-function pressStart(){ pressed = false; pressT = setTimeout(function(){ pressed = true; openSettings(); }, 3000); }
-function pressEnd(){ clearTimeout(pressT); }
-['touchstart','mousedown'].forEach(function(e){ $('#gear').addEventListener(e, pressStart); });
-['touchend','touchcancel','mouseup','mouseleave'].forEach(function(e){ $('#gear').addEventListener(e, pressEnd); });
-$('#gear').onclick = function(){ if (!pressed) toast('설정은 ⚙를 3초간 누르세요'); };
+/* ---------- 설정: ⚙를 누르면 바로 ---------- */
+$('#gear').onclick = function(){ openSettings(); };
 var form = $('#setForm');
 function openSettings(){
   form.scriptUrl.value = cfg.scriptUrl; form.key.value = cfg.key; form.device.value = cfg.device; form.dashUrl.value = cfg.dashUrl || '';
