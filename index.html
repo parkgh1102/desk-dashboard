@@ -1407,11 +1407,24 @@ function renderAtt(){
 }
 
 /* ---------- 점심 메뉴 추천 (날씨 반영) ---------- */
+// 메뉴: '종류:이름'. soup = 따뜻한 국물(비·눈·추위), cold = 시원한 것(더위), any = 평소
 var MENU = {
-  soup:['김치찌개','된장찌개','순두부찌개','부대찌개','국밥','갈비탕','칼국수','쌀국수','짬뽕','감자탕','육개장','설렁탕','순대국','해장국'],
-  cold:['냉면','콩국수','막국수','물회','초밥','샐러드','메밀소바','비빔국수'],
-  any:['돈까스','제육볶음','비빔밥','김밥·라면','짜장면','햄버거','카레','오므라이스','덮밥','파스타','보쌈','닭갈비','볶음밥','회덮밥','떡볶이','쌈밥','생선구이','불고기']
+  soup:['한식:김치찌개','한식:된장찌개','한식:순두부찌개','한식:부대찌개','한식:돼지국밥','한식:순대국','한식:갈비탕','한식:설렁탕','한식:육개장','한식:감자탕',
+    '한식:뼈해장국','한식:콩나물국밥','한식:칼국수','한식:수제비','한식:닭곰탕','한식:동태찌개','한식:청국장','한식:알탕','한식:닭한마리','한식:추어탕',
+    '중식:짬뽕','중식:우동(중식)','중식:마라탕','중식:굴짬뽕','일식:라멘','일식:우동','일식:나베','일식:샤브샤브','양식:크림 스프·빵','아시안:쌀국수','아시안:똠얌꿍'],
+  cold:['한식:물냉면','한식:비빔냉면','한식:밀면','한식:콩국수','한식:막국수','한식:물회','한식:비빔국수','한식:쫄면','일식:초밥','일식:메밀소바',
+    '일식:회덮밥','일식:사케동','중식:중국냉면','양식:샐러드','양식:포케','양식:샌드위치','아시안:월남쌈'],
+  any:['한식:제육볶음','한식:비빔밥','한식:돌솥비빔밥','한식:불고기','한식:김치볶음밥','한식:오징어볶음','한식:쭈꾸미볶음','한식:닭갈비','한식:보쌈','한식:생선구이',
+    '한식:쌈밥','한식:떡볶이·김밥','한식:김밥·라면','한식:고등어조림','한식:갈치조림','한식:낙지덮밥','한식:두루치기','한식:찜닭','한식:족발','한식:육회비빔밥',
+    '한식:소불고기 백반','한식:곰탕','한식:닭볶음탕','한식:한정식',
+    '중식:짜장면','중식:간짜장','중식:볶음밥','중식:탕수육 세트','중식:마파두부밥','중식:잡채밥','중식:유산슬밥','중식:깐풍기','중식:양장피','중식:마라샹궈','중식:꿔바로우',
+    '일식:돈까스','일식:치즈돈까스','일식:규동','일식:가츠동','일식:오야코동','일식:텐동','일식:카레라이스','일식:오므라이스','일식:연어덮밥','일식:장어덮밥',
+    '일식:야키소바','일식:오코노미야키','일식:함박스테이크',
+    '양식:파스타','양식:크림파스타','양식:토마토파스타','양식:리조또','양식:피자','양식:햄버거','양식:수제버거','양식:스테이크','양식:필라프','양식:브런치',
+    '양식:치킨 샐러드','양식:타코·부리또',
+    '아시안:팟타이','아시안:나시고랭','아시안:분짜','아시안:반미','아시안:커리·난','아시안:카오팟']
 };
+var CUISINE_ICON = { '한식':'🍚', '중식':'🥢', '일식':'🍣', '양식':'🍝', '아시안':'🌶️' };
 var lunchHist = store.get('dash.lunch', { day:'', pick:'', why:'', last:[] });
 function pickLunch(){
   var custom = String(cfg.lunchMenu || '').split(',').map(function(x){ return x.trim(); }).filter(Boolean);
@@ -1423,12 +1436,17 @@ function pickLunch(){
     if (wet) { pool = MENU.soup; why = code >= 71 && code <= 86 ? '눈 오니까 국물' : '비 오니까 국물'; }
     else if (t <= 3) { pool = MENU.soup; why = '추우니까 따뜻하게'; }
     else if (t >= 27) { pool = MENU.cold; why = '더우니까 시원하게'; }
-    else { pool = MENU.any.concat(MENU.soup.slice(0, 5)); }
+    else { pool = MENU.any.concat(MENU.soup.slice(0, 8), MENU.cold.slice(8, 12)); }
+    // 날씨는 참고만: 10번 중 4번은 전체 메뉴에서
+    if (why && Math.random() < 0.4) { pool = MENU.any.concat(MENU.soup, MENU.cold); why = ''; }
   }
-  var fresh = pool.filter(function(x){ return lunchHist.last.indexOf(x) < 0; });
+  // 최근 고른 메뉴(최대 10개)와 직전 종류는 피하기
+  var lastCu = String(lunchHist.last[0] || '').split(':')[0];
+  var fresh = pool.filter(function(x){ return lunchHist.last.indexOf(x) < 0 && (custom.length || x.split(':')[0] !== lastCu); });
+  if (!fresh.length) fresh = pool.filter(function(x){ return lunchHist.last.indexOf(x) < 0; });
   if (!fresh.length) fresh = pool;
   var pick = fresh[Math.floor(Math.random() * fresh.length)];
-  lunchHist.last = [pick].concat(lunchHist.last.filter(function(x){ return x !== pick; })).slice(0, Math.min(4, Math.max(1, pool.length - 1)));
+  lunchHist.last = [pick].concat(lunchHist.last.filter(function(x){ return x !== pick; })).slice(0, Math.min(10, Math.max(1, pool.length - 1)));
   lunchHist.day = today(); lunchHist.pick = pick; lunchHist.why = why;
   store.set('dash.lunch', lunchHist);
   renderLunch(true);
@@ -1436,7 +1454,8 @@ function pickLunch(){
 function renderLunch(anim){
   var el = $('#lunchPick');
   if (lunchHist.day !== today() || !lunchHist.pick) { el.innerHTML = ''; $('#lunchBtn').textContent = '🍚 점심 뭐 먹지?'; return; }
-  el.innerHTML = esc(lunchHist.pick) + (lunchHist.why ? '<small>' + esc(lunchHist.why) + '</small>' : '');
+  var pp = String(lunchHist.pick).split(':'), name = pp.length > 1 ? pp.slice(1).join(':') : pp[0], kind = pp.length > 1 ? pp[0] : '';
+  el.innerHTML = (kind ? (CUISINE_ICON[kind] || '🍽️') + ' ' : '') + esc(name) + '<small>' + esc([kind, lunchHist.why].filter(Boolean).join(' · ')) + '</small>';
   $('#lunchBtn').textContent = '🎲 다시';
   if (anim && el.animate) el.animate([{ opacity:0, transform:'translateY(6px)' }, { opacity:1, transform:'none' }], 300);
 }
