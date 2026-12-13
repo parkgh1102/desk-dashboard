@@ -160,6 +160,7 @@ input,select{font:inherit;color:var(--text)}
 #rBtns button.pri{background:var(--blue);color:#fff}
 #rBtns .full{grid-column:1/-1;font-size:1.1rem;padding:.8rem;background:transparent;color:var(--blue)}
 #rCount{font-size:.95rem;color:var(--dim);margin-top:.6rem}
+#result.fail #rTitle{color:var(--red)}
 #result.in #rTitle{color:var(--green)}#result.out #rTitle{color:var(--blue)}#result.etc #rTitle{color:var(--purple)}
 .late{color:var(--orange)!important}
 #loading .sheet{font-size:1.3rem;font-weight:700;color:var(--muted)}
@@ -189,6 +190,27 @@ input,select{font:inherit;color:var(--text)}
 .btnrow{display:flex;gap:.7rem;margin-top:.6rem}
 .btnrow button{flex:1;border-radius:1.1rem;padding:1.1rem;font-size:1.3rem;font-weight:800;background:#e6ecf7}
 .btnrow button.pri{background:var(--blue);color:#fff}
+/* 휴가 달력 */
+.rtabs{display:flex;align-items:center;gap:.6rem;margin-bottom:.8rem}
+.rtabs span{color:var(--dim);font-size:1.4rem}
+.rtabs button{flex:1;background:#fff;border:2px solid #dfe6f2;border-radius:1rem;padding:.7rem .9rem;text-align:left}
+.rtabs button small{display:block;font-size:.9rem;color:var(--muted);font-weight:700}
+.rtabs button b{font-size:1.35rem}
+.rtabs button.on{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue2)}
+.cal{background:#fff;border-radius:1.1rem;padding:.7rem}
+.calH{display:flex;align-items:center;justify-content:space-between;margin-bottom:.4rem}
+.calH b{font-size:1.25rem}
+.calH button{font-size:1.8rem;width:3.2rem;height:2.8rem;border-radius:.8rem;background:#eef3fb}
+.calG{display:grid;grid-template-columns:repeat(7,1fr);gap:.2rem;text-align:center}
+.calG i{font-style:normal;font-size:.9rem;color:var(--muted);padding:.3rem 0}
+.calG button{height:3rem;border-radius:.7rem;font-size:1.2rem;font-weight:600}
+.calG .sun{color:var(--red)}.calG .sat{color:var(--blue)}
+.calG button.today{box-shadow:inset 0 0 0 2px var(--dim)}
+.calG button.in{background:var(--purple2);border-radius:0}
+.calG button.a{border-radius:.7rem 0 0 .7rem}.calG button.b{border-radius:0 .7rem .7rem 0}.calG button.a.b{border-radius:.7rem}
+.calG button.a,.calG button.b{background:var(--purple);color:#fff}
+.calG button:disabled{opacity:.25}
+.calN{margin-top:.6rem;color:var(--purple);font-weight:700;font-size:1.05rem}
 /* 얼굴 카메라 */
 #face{position:fixed;inset:0;background:#0c1220;z-index:12;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.2rem;color:#fff}
 #fcWrap{position:relative;width:min(80vw,30rem);aspect-ratio:3/4;border-radius:50% / 42%;overflow:hidden;background:#000;box-shadow:0 0 0 .35rem rgba(255,255,255,.25)}
@@ -541,7 +563,7 @@ function closeChoose(){ clearTimeout(chT); $('#choose').className = 'modal'; }
 $('#chBtns').addEventListener('click', function(ev){
   var b = ev.target.closest('[data-op]'); if (!b || b.disabled) return;
   var s = chooseAfterFace.s; closeChoose();
-  runTask(s, { kind:'punch', op:b.getAttribute('data-op') }, { face:'1' });
+  runTask(s, { kind:'punch', op:b.getAttribute('data-op') }, { face:'1' }, true);
 });
 $('#chCancel').onclick = closeChoose;
 $('#tPunch').onclick = function(){ openNames('punch'); };
@@ -585,23 +607,45 @@ $('#pad').addEventListener('click', function(ev){
   if (k === '⌫') { pin = pin.slice(0, -1); drawDots(); return; }
   if (pin.length >= 4) return;
   pin += k; drawDots();
-  if (pin.length === 4) runTask(who, task, { pin:pin });
+  if (pin.length === 4) {
+    var s = who, t = task, p = pin;
+    pinLocal(s.name, p).then(function(ok){
+      if (who !== s || pin !== p) return;
+      if (ok === false) return pinFail('PIN이 맞지 않아요');
+      runTask(s, t, { pin:p }, ok === true);
+    });
+  }
 });
+// 단말기에서 PIN 바로 확인: true 맞음 / false 틀림 / null 확인 불가(서버에 맡김)
+function sha256hex(str){
+  if (!(window.crypto && crypto.subtle && window.TextEncoder)) return Promise.resolve(null);
+  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(str)).then(function(b){
+    return Array.prototype.map.call(new Uint8Array(b), function(x){ return ('0' + x.toString(16)).slice(-2); }).join('');
+  }).catch(function(){ return null; });
+}
+function pinLocal(name, p){
+  var s = byName(name);
+  if (!s || !s.pinH) return Promise.resolve(null);
+  return sha256hex(name + '|' + p + '|' + cfg.key).then(function(h){ return h == null ? null : h === s.pinH; });
+}
 $('#pin').addEventListener('click', function(ev){ if (ev.target.id === 'pin') closePin(); });
 $('#pinFace').onclick = function(){
   var s = who, t = task;
   if (!hasFace(s.name)) { hint('얼굴이 아직 등록되지 않았어요 · 내 근무 기록 보기 → 얼굴 등록', true); return; }
   closePin();
-  faceVerify(s.name, function(){ runTask(s, t, { face:'1' }); });
+  faceVerify(s.name, function(){ runTask(s, t, { face:'1' }, true); });
 };
 function pinFail(msg){
   pin = ''; drawDots(); $('#pad').className = '';
   $('#dots').className = 'shake'; setTimeout(function(){ $('#dots').className = ''; }, 400);
   hint(msg, true); beep(220, .25);
 }
-// cred: { pin } 또는 { face:'1' }
-function runTask(s, t, cred){
-  var viaPin = !!cred.pin;
+// cred: { pin } 또는 { face:'1' } · fast: 단말기에서 이미 확인됨 → 화면은 바로, 기록은 뒤에서
+var PUNCH_OPS = { auto:1, in:1, out:1 };
+function runTask(s, t, cred, fast){
+  if (fast && t.kind === 'punch' && PUNCH_OPS[t.op]) return fastPunch(s, t, cred);
+  if (fast) { closePin(); cred = Object.assign({ _fast:1 }, cred); }
+  var viaPin = !!cred.pin && !fast;
   if (viaPin) { $('#pad').className = 'busy'; hint('확인 중…'); } else loading(true, '처리 중…');
   var base = { name:s.name };
   if (cred.pin) base.pin = cred.pin; else base.face = '1';
@@ -617,14 +661,45 @@ function runTask(s, t, cred){
     if (!j.ok) {
       var msg = (j.error || '오류') + (j.left > 0 ? ' (남은 횟수 ' + j.left + ')' : '');
       if (viaPin) return pinFail(msg);
-      toast('⚠ ' + msg); beep(220, .25); return;
+      showFail(msg); return;
     }
     if (viaPin) closePin();
     afterTask(s, t, j);
   }).catch(function(){
     loading(false);
-    if (viaPin) pinFail('네트워크 오류 · 다시 시도하세요'); else toast('⚠ 네트워크 오류 · 다시 시도하세요');
+    if (viaPin) pinFail('네트워크 오류 · 다시 시도하세요'); else showFail('네트워크 오류 · 다시 시도하세요');
   });
+}
+// 출근·퇴근: 결과를 바로 보여 주고 서버 기록은 뒤에서 (실패하면 다시 알림)
+function fastPunch(s, t, cred){
+  closePin();
+  var working = s.state === 'in', op = t.op;
+  if (op === 'in' && working) return showFail('이미 ' + (s.detail === 'field' ? '외근' : '근무') + ' 중이에요 (' + s.since + ' 출근)');
+  if (op === 'out' && !working) return showFail('오늘 출근 기록이 없어요');
+  var type = op === 'in' ? '출근' : op === 'out' ? '퇴근' : working ? '퇴근' : '출근';
+  var now = new Date(), inMe = view === 'me';
+  var pre = { name:s.name, type:type, time:hm(now), pending:true };
+  if (type === '퇴근' && s.firstIn) pre.since = s.firstIn;
+  showResult(pre, op, inMe);
+  // 화면 상태도 바로 바꿔 두기 (서버 응답 오면 다시 맞춤)
+  s.state = type === '출근' ? 'in' : 'out'; s.detail = s.state; s.since = pre.time; if (type === '출근' && !s.firstIn) s.firstIn = pre.time;
+  render();
+  if (inMe && me && me.name === s.name) { me.detail = me.state = s.state; renderMe(); }
+  var q = { action:'punch', op:type === '출근' ? 'in' : 'out', device:cfg.device || '', name:s.name };
+  if (cred.pin) q.pin = cred.pin; else q.face = '1';
+  api(q).then(function(j){
+    if (!j.ok) { closeResult(false); showFail('기록하지 못했어요 · ' + (j.error || '오류')); load(); return; }
+    fillResult(j, op);
+    load(); if (inMe) refreshMe();
+  }).catch(function(){ closeResult(false); showFail('네트워크 오류로 기록하지 못했어요 · 다시 해 주세요'); load(); });
+}
+function showFail(msg){
+  clearInterval(resT);
+  $('#result').className = 'modal open fail';
+  $('#rIcon').textContent = '⚠️'; $('#rTitle').textContent = '처리하지 못했어요'; $('#rTime').textContent = '';
+  $('#rMsg').textContent = msg; show($('#rBtns'), false); $('#rCount').textContent = '';
+  beep(220, .3);
+  startResultTimer(6);
 }
 function afterTask(s, t, j){
   if (t.kind === 'auth') { openMe(j); return; }
@@ -648,6 +723,17 @@ function showResult(j, op, inMe){
   var inn = j.type === '출근';
   $('#result').className = 'modal open ' + (etc ? 'etc' : inn ? 'in' : 'out');
   $('#rIcon').textContent = { '출근':'☀️', '퇴근':'🌙', '외근':'🚗', '휴가':'🌴', '반차':'🌗' }[j.type] || '✅';
+  fillResult(j, op);
+  resWho = j.name;
+  // 출근하면: 홈으로 / 대시보드로 고르기
+  var choose = inn && !inMe && !j.dup;
+  show($('#rBtns'), choose);
+  beep(inn ? 880 : 660, .15); setTimeout(function(){ beep(inn ? 1320 : 990, .15); }, 160);
+  startResultTimer(choose ? 10 : 5);
+}
+function fillResult(j, op){
+  if (!$('#result').classList.contains('open') || $('#result').classList.contains('fail')) return;
+  var inn = j.type === '출근';
   $('#rTitle').textContent = j.dup ? '이미 ' + j.type + ' 기록됨' : op === 'back' ? '사무실 복귀' : j.type + ' 완료';
   $('#rTime').textContent = j.time;
   var msg = '<b>' + esc(j.name) + '</b>님 ';
@@ -657,17 +743,12 @@ function showResult(j, op, inMe){
     if (j.lateMin > 0) msg += '<br><span class="late">정규 출근보다 ' + dur(j.lateMin) + ' 늦었어요</span>';
   } else if (j.type === '퇴근') {
     msg += '수고하셨어요';
+    if (j.pending) msg += '<br><span style="color:var(--dim)">근무 시간 계산 중…</span>';
     if (j.workMin != null) msg += '<br>오늘 근무 <b>' + dur(j.workMin) + '</b>' + (j.since ? ' (' + j.since + '~)' : '');
     if (j.holiday) msg += '<br>휴일 근무로 기록돼요';
     else if (j.otMin > 0) msg += '<br>연장 근무 <b>' + dur(j.otMin) + '</b>';
   } else msg += j.type + ' 처리했어요';
   $('#rMsg').innerHTML = msg;
-  resWho = j.name;
-  // 출근하면: 홈으로 / 대시보드로 고르기
-  var choose = inn && !inMe && !j.dup;
-  show($('#rBtns'), choose);
-  beep(inn ? 880 : 660, .15); setTimeout(function(){ beep(inn ? 1320 : 990, .15); }, 160);
-  startResultTimer(choose ? 10 : 5);
 }
 function showResultSimple(icon, title, time, msg){
   $('#result').className = 'modal open etc';
@@ -787,7 +868,7 @@ var PLAN = {
 function addDays(n){ var d = new Date(); d.setDate(d.getDate() + n); return ymd(d); }
 function roundNow(){ var d = new Date(); var m = Math.ceil((d.getHours() * 60 + d.getMinutes()) / 10) * 10; return pad2(Math.floor(m / 60) % 24) + ':' + pad2(m % 60); }
 function openPlan(kind){
-  plan = { kind:kind, from:addDays(0), to:addDays(0), start:roundNow(), end:'', after:'back', part:'오전' };
+  plan = { kind:kind, from:addDays(0), to:addDays(0), start:roundNow(), end:'', after:'back', part:'오전', rt:'from', calM:addDays(0).slice(0, 7) };
   var P = PLAN[kind];
   $('#plTitle').textContent = P.icon + ' ' + P.label;
   $('#plSub').textContent = P.sub;
@@ -801,10 +882,32 @@ function dayChips(key){
   return '<div class="chips" data-day="' + key + '">' + opts.map(function(o){ return '<button type="button" data-v="' + o[0] + '"' + (o[0] === v ? ' class="on"' : '') + '>' + o[1] + ' ' + mdw(o[0]) + '</button>'; }).join('') +
     '</div><div class="inp" style="margin-top:.5rem"><span>다른 날:</span><input type="date" data-date="' + key + '" min="' + addDays(0) + '" value="' + (custom ? v : '') + '"></div>';
 }
+function calHtml(){
+  var a = plan.from, b = plan.to, ym = plan.calM.split('-'), y = +ym[0], m = +ym[1] - 1;
+  var first = new Date(y, m, 1), days = new Date(y, m + 1, 0).getDate(), today = addDays(0);
+  var h = '<div class="rtabs"><button type="button" data-rt="from" class="' + (plan.rt === 'from' ? 'on' : '') + '"><small>시작일</small><b>' + mdw(a) + '</b></button>' +
+    '<span>→</span><button type="button" data-rt="to" class="' + (plan.rt === 'to' ? 'on' : '') + '"><small>종료일</small><b>' + mdw(b) + '</b></button></div>';
+  h += '<div class="cal"><div class="calH"><button type="button" data-cm="-1">‹</button><b>' + y + '년 ' + (m + 1) + '월</b><button type="button" data-cm="1">›</button></div><div class="calG">';
+  h += '일월화수목금토'.split('').map(function(d, i){ return '<i class="' + (i === 0 ? 'sun' : i === 6 ? 'sat' : '') + '">' + d + '</i>'; }).join('');
+  for (var i = 0; i < first.getDay(); i++) h += '<span></span>';
+  for (var d = 1; d <= days; d++) {
+    var ds = y + '-' + pad2(m + 1) + '-' + pad2(d), wd = new Date(y, m, d).getDay(), cls = [];
+    if (wd === 0) cls.push('sun'); if (wd === 6) cls.push('sat');
+    if (ds === today) cls.push('today');
+    if (ds >= a && ds <= b) cls.push('in');
+    if (ds === a) cls.push('a'); if (ds === b) cls.push('b');
+    h += '<button type="button" data-d="' + ds + '" class="' + cls.join(' ') + '"' + (ds < today ? ' disabled' : '') + '>' + d + '</button>';
+  }
+  h += '</div></div>';
+  var n = 0, x = new Date(a + 'T12:00:00'), e = new Date(b + 'T12:00:00');
+  for (; x <= e; x.setDate(x.getDate() + 1)) if (x.getDay() !== 0 || a === b) n++;
+  h += '<div class="calN">' + (a === b ? '하루 휴가' : '총 ' + n + '일 (일요일 빼고 · 공휴일은 자동으로 빠져요)') + '</div>';
+  return h;
+}
 function drawPlan(){
   var k = plan.kind, h = '';
-  h += '<span class="fl">' + (k === 'vac' ? '시작일' : '날짜') + '</span>' + dayChips('from');
-  if (k === 'vac') h += '<span class="fl">끝나는 날</span>' + dayChips('to');
+  if (k === 'vac') h += calHtml();
+  else h += '<span class="fl">날짜</span>' + dayChips('from');
   if (k === 'half') h += '<span class="fl">언제</span><div class="chips" data-pick="part"><button type="button" data-v="오전"' + (plan.part === '오전' ? ' class="on"' : '') + '>☀️ 오전 반차</button><button type="button" data-v="오후"' + (plan.part === '오후' ? ' class="on"' : '') + '>🌇 오후 반차</button></div>';
   if (k === 'field') {
     h += '<span class="fl">시간</span><div class="inp"><input type="time" data-time="start" value="' + plan.start + '"><span>부터</span><input type="time" data-time="end" value="' + plan.end + '"><span>까지 (비워도 돼요)</span></div>';
@@ -813,7 +916,20 @@ function drawPlan(){
   $('#plBody').innerHTML = h;
 }
 $('#plBody').addEventListener('click', function(ev){
-  var b = ev.target.closest('button'); if (!b) return;
+  var b = ev.target.closest('button'); if (!b || b.disabled) return;
+  if (b.hasAttribute('data-rt')) { plan.rt = b.getAttribute('data-rt'); plan.calM = (plan.rt === 'from' ? plan.from : plan.to).slice(0, 7); return drawPlan(); }
+  if (b.hasAttribute('data-cm')) {
+    var ym = plan.calM.split('-'), dt = new Date(+ym[0], +ym[1] - 1 + +b.getAttribute('data-cm'), 1);
+    if (ymd(dt).slice(0, 7) < addDays(0).slice(0, 7)) return;
+    plan.calM = ymd(dt).slice(0, 7); return drawPlan();
+  }
+  if (b.hasAttribute('data-d')) {
+    var d = b.getAttribute('data-d');
+    if (plan.rt === 'from') { plan.from = d; if (plan.to < d) plan.to = d; plan.rt = 'to'; }
+    else if (d < plan.from) { plan.from = d; }
+    else plan.to = d;
+    return drawPlan();
+  }
   var box = b.parentNode, key = box.getAttribute('data-day') || box.getAttribute('data-pick');
   if (!key) return;
   plan[key] = b.getAttribute('data-v');
@@ -850,6 +966,7 @@ var faces = store.get('att.faces', { ver:'', list:[] });
 var faceState = 0, faceWait = [], faceStream = null, faceLoop = null, faceCancelFn = null;
 function hasFaces(){ return !!cfg.face && faces.list.length > 0; }
 function hasFace(name){ return !!cfg.face && faces.list.some(function(f){ return f.name === name; }); }
+setTimeout(function(){ if (hasFaces()) loadFaceLib(function(){}); }, 1500); // 시작하면 미리 준비
 function loadFaces(ver){
   api({ action:'faces' }).then(function(j){
     if (!j.ok) return;
@@ -872,11 +989,24 @@ function loadFaceLib(cb){
         fa.nets.faceLandmark68TinyNet.loadFromUri(FACE_CDN + 'model'),
         fa.nets.faceRecognitionNet.loadFromUri(FACE_CDN + 'model')
       ]);
-    }).then(function(){ faceState = 2; done(true); }).catch(function(e){ console.warn(e); faceState = 0; done(false); });
+    }).then(function(){ return warmFace(fa); }).then(function(){ faceState = 2; done(true); }).catch(function(e){ console.warn(e); faceState = 0; done(false); });
   };
   sc.onerror = function(){ faceState = 0; sc.remove(); done(false); };
   document.head.appendChild(sc);
   function done(ok){ var w = faceWait; faceWait = []; w.forEach(function(f){ f(ok); }); }
+}
+// 첫 계산 때 생기는 긴 멈춤(그래픽 준비)을 미리 끝내 두기
+function warmFace(fa){
+  try {
+    var c = document.createElement('canvas'); c.width = 224; c.height = 224;
+    var g = c.getContext('2d'); g.fillStyle = '#888'; g.fillRect(0, 0, 224, 224);
+    var c2 = document.createElement('canvas'); c2.width = 150; c2.height = 150; c2.getContext('2d').drawImage(c, 0, 0, 150, 150);
+    return Promise.all([
+      fa.detectAllFaces(c, new fa.TinyFaceDetectorOptions({ inputSize:224 })),
+      fa.nets.faceLandmark68TinyNet.detectLandmarks(c2),
+      fa.nets.faceRecognitionNet.computeFaceDescriptor(c2)
+    ]).catch(function(){});
+  } catch (e) { return Promise.resolve(); }
 }
 function faceUI(title, msg){ $('#fcTitle').textContent = title; fcMsg(msg); $('#fcWrap').className = ''; $('#fcBar i').style.width = '0'; show($('#face'), true); }
 function fcMsg(t){ $('#fcMsg').textContent = t || ''; }
@@ -890,21 +1020,24 @@ function faceClose(){
 $('#fcCancel').onclick = function(){ var f = faceCancelFn; faceClose(); if (f) f(); };
 // 카메라 켜고 준비되면 cb(video)
 function faceStart(title, cb){
-  faceUI(title, '얼굴 인식 준비 중… (처음 한 번은 조금 걸려요)');
+  faceUI(title, faceState === 2 ? '카메라 켜는 중…' : '얼굴 인식 준비 중… (처음 한 번은 조금 걸려요)');
   faceCancelFn = null;
-  loadFaceLib(function(ok){
-    if ($('#face').classList.contains('hide')) return;
-    if (!ok) { fcMsg('⚠ 얼굴 인식을 불러오지 못했어요. 인터넷 연결을 확인하거나 PIN을 쓰세요'); return; }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { fcMsg('⚠ 이 기기에서 카메라를 쓸 수 없어요. PIN을 쓰세요'); return; }
-    navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user', width:{ ideal:640 }, height:{ ideal:480 } }, audio:false }).then(function(st){
-      if ($('#face').classList.contains('hide')) { st.getTracks().forEach(function(t){ t.stop(); }); return; }
-      faceStream = st;
-      var v = $('#fcVid'); v.srcObject = st;
-      var go2 = function(){ fcMsg('카메라를 바라봐 주세요'); cb(v); };
-      if (v.readyState >= 2) go2(); else v.onloadeddata = go2;
-      try { v.play(); } catch (e) {}
-    }).catch(function(){ fcMsg('⚠ 카메라를 켜지 못했어요 (권한 확인). PIN을 쓰세요'); });
-  });
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { fcMsg('⚠ 이 기기에서 카메라를 쓸 수 없어요. PIN을 쓰세요'); return; }
+  var libOk = null, camOk = false, v = $('#fcVid'), fired = false;
+  function both(){
+    if (fired || $('#face').classList.contains('hide')) return;
+    if (libOk === false) { fcMsg('⚠ 얼굴 인식을 불러오지 못했어요. 인터넷 연결을 확인하거나 PIN을 쓰세요'); return; }
+    if (libOk && camOk) { fired = true; fcMsg('카메라를 바라봐 주세요'); cb(v); }
+  }
+  // 카메라와 얼굴 인식 준비를 동시에
+  loadFaceLib(function(ok){ libOk = ok; both(); });
+  navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user', width:{ ideal:480 }, height:{ ideal:360 } }, audio:false }).then(function(st){
+    if ($('#face').classList.contains('hide')) { st.getTracks().forEach(function(t){ t.stop(); }); return; }
+    faceStream = st; v.srcObject = st;
+    var ready = function(){ camOk = true; both(); };
+    if (v.readyState >= 2) ready(); else v.onloadeddata = ready;
+    try { v.play(); } catch (e) {}
+  }).catch(function(){ fcMsg('⚠ 카메라를 켜지 못했어요 (권한 확인). PIN을 쓰세요'); });
 }
 var DET_OPT = null;
 function detect(v){
@@ -914,7 +1047,7 @@ function detect(v){
 }
 function dist(a, b){ var s = 0; for (var i = 0; i < 128; i++) { var d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); }
 function bestOf(desc, f){ var m = 9; f.d.forEach(function(x){ m = Math.min(m, dist(desc, x)); }); return m; }
-var MATCH = 0.45; // 작을수록 엄격
+var MATCH = 0.45, STRONG = 0.36; // 작을수록 엄격 · STRONG보다 가까우면 한 번에 통과
 // 1:1 확인 — name 본인인지
 function faceVerify(name, ok){
   var me1 = faces.list.filter(function(f){ return f.name === name; })[0];
@@ -929,12 +1062,12 @@ function faceVerify(name, ok){
         if (!r) { fcMsg('얼굴이 화면 가운데 오도록 해 주세요'); hits = 0; }
         else {
           var d = bestOf(r.descriptor, me1);
-          if (d < MATCH) { hits++; fcBar(hits / 2); fcMsg('확인 중…'); }
+          if (d < MATCH) { hits += d < STRONG ? 2 : 1; fcBar(hits / 2); fcMsg('확인 중…'); }
           else { hits = 0; fcBar(0); fcMsg('다른 사람으로 보여요. 정면을 봐 주세요'); }
-          if (hits >= 2) { $('#fcWrap').className = 'ok'; fcMsg('✅ 확인됐어요'); beep(990, .12); setTimeout(function(){ faceClose(); ok(); }, 400); return; }
+          if (hits >= 2) { $('#fcWrap').className = 'ok'; fcMsg('✅ 확인됐어요'); beep(990, .12); setTimeout(function(){ faceClose(); ok(); }, 250); return; }
         }
-        faceLoop = setTimeout(step, 150);
-      }).catch(function(){ faceLoop = setTimeout(step, 500); });
+        faceLoop = setTimeout(step, 60);
+      }).catch(function(){ faceLoop = setTimeout(step, 300); });
     })();
   });
 }
@@ -953,11 +1086,12 @@ function faceIdentify(ok){
           var sc = faces.list.map(function(f){ return { n:f.name, d:bestOf(r.descriptor, f) }; }).sort(function(a, b){ return a.d - b.d; });
           var b0 = sc[0], b1 = sc[1];
           if (b0.d < MATCH && (!b1 || b1.d - b0.d > 0.06)) {
-            hits = cand === b0.n ? hits + 1 : 1; cand = b0.n; fcBar(hits / 2); fcMsg(b0.n + '님 맞나요? 확인 중…');
+            var add = b0.d < STRONG ? 2 : 1;
+            hits = cand === b0.n ? hits + add : add; cand = b0.n; fcBar(hits / 2); fcMsg(b0.n + '님 맞나요? 확인 중…');
           } else { hits = 0; cand = ''; fcBar(0); fcMsg('등록된 얼굴을 찾는 중… (얼굴 등록은 내 근무에서)'); }
-          if (hits >= 2) { $('#fcWrap').className = 'ok'; fcMsg('✅ ' + cand + '님'); beep(990, .12); var n = cand; setTimeout(function(){ faceClose(); ok(n); }, 500); return; }
+          if (hits >= 2) { $('#fcWrap').className = 'ok'; fcMsg('✅ ' + cand + '님'); beep(990, .12); var n = cand; setTimeout(function(){ faceClose(); ok(n); }, 250); return; }
         }
-        faceLoop = setTimeout(step, 150);
+        faceLoop = setTimeout(step, 60);
       }).catch(function(){ faceLoop = setTimeout(step, 500); });
     })();
   });

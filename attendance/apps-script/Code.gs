@@ -261,7 +261,9 @@ function init_(p) {
         since: last ? clock_(last.t) : '',
         firstIn: firstIn ? clock_(firstIn.t) : '',
         exp: exp, sched: sc ? sc.start + '~' + sc.end + (sc.memo ? ' ' + sc.memo : '') : '',
-        bday: s.bday
+        bday: s.bday,
+        // 단말기가 PIN을 바로 확인하도록 (키를 가진 단말기만 받음 · PIN 자체는 보내지 않음)
+        pinH: p.full ? undefined : pinHash_(s.name, s.pin)
       };
     })
   };
@@ -273,6 +275,11 @@ function init_(p) {
     out.workEndStr = hhmm_(st.end);
   }
   return out;
+}
+function pinHash_(name, pin) {
+  if (!pin) return '';
+  const b = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, name + '|' + pin + '|' + KEY, Utilities.Charset.UTF_8);
+  return b.map(x => ('0' + (x & 255).toString(16)).slice(-2)).join('');
 }
 function hhmm_(m) { return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2); }
 
