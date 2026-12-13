@@ -810,12 +810,12 @@ body.portrait #clock{flex:none}
       <label class="chk"><input type="checkbox" name="newsOn"> 뉴스 헤드라인 표시</label>
       <label>뉴스 키워드 (비우면 주요 뉴스, 쉼표로 여러 개)<input name="newsQuery" placeholder="예: 반도체, 부동산"></label>
     </div>
-    <div class="row">
+    <div class="row hide"><!-- 야간 화면은 출퇴근 홈 설정으로 옮김 -->
       <label class="chk"><input type="checkbox" name="nightOn"> 야간 화면</label>
       <label>시작 (시)<input type="number" min="0" max="23" name="nightStart"></label>
       <label>끝 (시)<input type="number" min="0" max="23" name="nightEnd"></label>
     </div>
-    <div class="row">
+    <div class="row hide">
       <label class="chk"><input type="checkbox" name="nightClock"> 야간엔 큰 시계만 (끄면 어둡게만)</label>
       <p class="hint">야간 시간이라도 출근(근무) 중인 사람이 있으면 야간 화면을 띄우지 않아요. 출퇴근 단말기에서는 시계를 누르면 출퇴근 홈으로 가요.</p>
       <input type="checkbox" name="nightOffWork" class="hide">
@@ -921,6 +921,7 @@ if (!saved.modes && saved.lat != null) { // 이전 버전 설정 옮기기
 delete cfg.place; delete cfg.lat; delete cfg.lon;
 cfg.mode = 'work'; cfg.autoMode = false; // 사무실 전용 (집 모드 없앰)
 cfg.nightOffWork = false; // 퇴근 후·주말 야간 화면 없앰
+cfg.nightOn = false; // 야간 화면은 출퇴근 홈(단말기 설정)으로 옮김
 cfg.oilArea = ''; // 주유소 카드 없앰
 // 내 근태: 설정에서 이름을 넣지 않고, 출퇴근 단말기에서 대시보드를 연 사람으로
 // 출퇴근 단말기에서 연 대시보드인지: 처음 ?kiosk=1로 열리면 이 탭에 기억 (새로고침해서 주소가 바뀌어도 유지)
@@ -2861,7 +2862,7 @@ form.addEventListener('submit', function(ev){
   cfg.scriptUrl = f.scriptUrl.value.trim();
   cfg.key = f.key.value;
   cfg.showSec = f.showSec.checked;
-  cfg.nightOn = f.nightOn.checked;
+  cfg.nightOn = false; // 출퇴근 홈으로 옮김
   cfg.nightStart = num(f.nightStart.value, 22); cfg.nightEnd = num(f.nightEnd.value, 7);
   cfg.workStart = f.workStart.value || '09:00'; cfg.workEnd = f.workEnd.value || '18:00';
   cfg.lunchStart = f.lunchStart.value || '12:00'; cfg.lunchEnd = f.lunchEnd.value || '13:00';

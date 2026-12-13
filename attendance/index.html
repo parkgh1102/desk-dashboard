@@ -141,6 +141,13 @@ input,select{font:inherit;color:var(--text)}
 /* 모달 */
 .modal{position:fixed;inset:0;background:rgba(25,35,60,.45);display:none;align-items:center;justify-content:center;z-index:10}
 .modal.open{display:flex}
+/* 야간 큰 시계 */
+#nightOv{position:fixed;inset:0;background:#000;z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#9aa6bb;cursor:pointer;user-select:none}
+#nightOv.hide{display:none}
+#nightOv .nt{font-size:10rem;font-weight:800;color:#c9d2e3;font-variant-numeric:tabular-nums;letter-spacing:-.03em;line-height:1}
+#nightOv .nd{font-size:2rem;margin-top:1rem;font-weight:600}
+#nightOv .nh{position:absolute;bottom:2.5rem;font-size:1.1rem;color:#4c5566}
+#nightOv .in{transition:transform 2s}
 /* 휴가·외근 창 위에 인증·결과 창이 뜨게 */
 #pin,#choose{z-index:11}
 #result,#loading{z-index:13}
@@ -385,6 +392,9 @@ input,select{font:inherit;color:var(--text)}
     <label>대시보드 주소 (비우면 기본)<input name="dashUrl" placeholder="../"></label>
     <label>글자 크기<select name="size"><option value="1">작게</option><option value="2">보통</option><option value="3">크게</option></select></label>
     <label class="ck"><input type="checkbox" name="face"> 얼굴 인증 사용 (전면 카메라)</label>
+    <label class="ck"><input type="checkbox" name="night"> 야간 화면 (큰 시계만)</label>
+    <div class="row" style="gap:.6rem"><label style="flex:1">시작 (시)<input type="number" min="0" max="23" name="nightS"></label><label style="flex:1">끝 (시)<input type="number" min="0" max="23" name="nightE"></label></div>
+    <div style="font-size:.85rem;color:var(--muted);margin:-.2rem 0 .4rem">이 시간 사이에 근무 중인 사람이 한 명도 없을 때만 큰 시계가 떠요. 누르면 출퇴근 홈으로 (1분 동안 손대지 않으면 다시 시계).</div>
     <div id="faceInfo"></div>
     <div id="appBox" class="hide">
       <div class="row" style="justify-content:flex-start">
@@ -396,6 +406,8 @@ input,select{font:inherit;color:var(--text)}
     <div class="row"><button type="button" class="btn ghost" id="setCancel">닫기</button><button class="btn">저장</button></div>
   </form>
 </div>
+
+<div id="nightOv" class="hide"><div class="in"><div class="nt" id="nightT"></div><div class="nd" id="nightD"></div></div><div class="nh">화면을 누르면 출퇴근 홈으로</div></div>
 
 <div id="toast" class="hide"></div>
 
@@ -419,7 +431,8 @@ function mdw(s){ var d = new Date(s + 'T12:00:00'); return (d.getMonth() + 1) + 
 var K = window.Kiosk || null; // 전용 앱(APK) 안에서 열렸을 때만 있음
 
 var cfg = store.get('att.cfg', {});
-cfg = { scriptUrl:cfg.scriptUrl || '', key:cfg.key || '', device:cfg.device || '', dashUrl:cfg.dashUrl || '', size:cfg.size || 2, face:cfg.face !== false };
+cfg = { scriptUrl:cfg.scriptUrl || '', key:cfg.key || '', device:cfg.device || '', dashUrl:cfg.dashUrl || '', size:cfg.size || 2, face:cfg.face !== false,
+  night:cfg.night !== false, nightS:cfg.nightS == null ? 22 : cfg.nightS, nightE:cfg.nightE == null ? 7 : cfg.nightE };
 
 /* 설정 가져오기: 주소 끝에 #cfg=<base64url JSON> */
 function importCfg(){
@@ -489,7 +502,28 @@ function tick(){
   $('#hTime').innerHTML = pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + '<small>:' + pad2(d.getSeconds()) + '</small>';
   $('#hDate').textContent = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + DAYS.charAt(d.getDay()) + '요일';
   $('#nClock').textContent = pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  nightCheck(d);
 }
+/* ---------- 야간 큰 시계: 정한 시간 사이 + 근무 중인 사람이 없을 때 + 1분 동안 손대지 않았을 때 ---------- */
+var lastTouch = Date.now(), nightOn = false, nightLoaded = false;
+document.addEventListener('pointerdown', function(){ lastTouch = Date.now(); }, true);
+function inNightHours(h){ var a = +cfg.nightS, b = +cfg.nightE; return a === b ? false : a < b ? h >= a && h < b : h >= a || h < b; }
+function nightCheck(d){
+  var want = !!cfg.night && nightLoaded && inNightHours(d.getHours()) && !staff.some(function(s){ return s.state === 'in'; }) &&
+    Date.now() - lastTouch > 60e3 && !modalOpen();
+  if (want !== nightOn) {
+    nightOn = want; show($('#nightOv'), want);
+    if (want && view !== 'home') goHome();
+  }
+  if (!want) return;
+  $('#nightT').textContent = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  if (d.getSeconds() === 0 || !$('#nightD').textContent) {
+    $('#nightD').textContent = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + DAYS.charAt(d.getDay()) + '요일';
+    // 번인 방지: 1분마다 살짝 이동
+    $('#nightOv .in').style.transform = 'translate(' + Math.round(Math.random() * 60 - 30) + 'px,' + Math.round(Math.random() * 80 - 40) + 'px)';
+  }
+}
+$('#nightOv').addEventListener('click', function(){ lastTouch = Date.now(); nightOn = false; show($('#nightOv'), false); goHome(); });
 tick(); setInterval(tick, 1000);
 
 /* ---------- 서버에서 직원·기록 ---------- */
@@ -499,7 +533,7 @@ function load(){
   if (!cfg.scriptUrl || !cfg.key) { render(); status('설정이 필요해요 · ⚙를 3초간 누르세요', true); return Promise.resolve(); }
   return api({ action:'init', device:cfg.device || '', devId:devId() }).then(function(j){
     if (!j.ok) throw new Error(j.error || '오류');
-    staff = j.staff || []; recent = j.recent || []; company = j.company || '';
+    staff = j.staff || []; recent = j.recent || []; company = j.company || ''; nightLoaded = true;
     if (j.workStart) workStart = j.workStart; if (j.workEnd) workEnd = j.workEnd;
     var nb = $('#notice'), ns = j.notices || [];
     nb.innerHTML = ns.map(function(t){ return '<div>📢 ' + esc(t) + '</div>'; }).join('');
@@ -1231,6 +1265,7 @@ var form = $('#setForm');
 function openSettings(){
   form.scriptUrl.value = cfg.scriptUrl; form.key.value = cfg.key; form.device.value = cfg.device; form.dashUrl.value = cfg.dashUrl || '';
   form.size.value = String(cfg.size); form.face.checked = !!cfg.face;
+  form.night.checked = !!cfg.night; form.nightS.value = cfg.nightS; form.nightE.value = cfg.nightE;
   $('#faceInfo').textContent = '얼굴 등록: ' + faces.list.length + '명' + (faces.list.length ? ' (' + faces.list.map(function(f){ return f.name; }).join(', ') + ')' : '') + ' · 등록은 내 근무 화면에서';
   show($('#appBox'), !!K);
   if (K) { try { $('#appInfo').textContent = '전용 앱 ' + K.version(); } catch (e) {} }
@@ -1242,7 +1277,8 @@ $('#appSys').onclick = function(){ try { K.openSystemSettings(); } catch (e) {} 
 form.addEventListener('submit', function(ev){
   ev.preventDefault();
   cfg = { scriptUrl: form.scriptUrl.value.trim(), key: form.key.value.trim(), device: form.device.value.trim(), dashUrl: form.dashUrl.value.trim(),
-    size: +form.size.value || 2, face: form.face.checked };
+    size: +form.size.value || 2, face: form.face.checked, night: form.night.checked,
+    nightS: Math.min(23, Math.max(0, parseInt(form.nightS.value, 10) || 0)), nightE: Math.min(23, Math.max(0, parseInt(form.nightE.value, 10) || 0)) };
   store.set('att.cfg', cfg); applySize();
   $('#settings').className = 'modal';
   faces.ver = null; load();
