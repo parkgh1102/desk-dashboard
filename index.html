@@ -48,6 +48,7 @@ button:active{transform:scale(.96);opacity:.85}
 /* 시계 */
 #clock{display:flex;flex-direction:column;flex:1 1 auto;padding:.8rem 1.05rem 1rem}
 .tools{display:flex;align-items:center;gap:.45rem}
+.kioskHome{background:#2f6fe4;color:#fff;border:none;border-radius:12px;height:2.6rem;padding:0 1rem;font-size:1.05rem;font-weight:800;white-space:nowrap;flex:none}
 .tools .sp{flex:1}
 #sync{font-size:.8rem;color:var(--dim)}
 #sync.err{color:var(--warn)}
@@ -2526,18 +2527,15 @@ function renderOil(){
   b.type = 'button'; b.id = 'kioskHome';
   var who = ''; try { who = sessionStorage.getItem('kioskWho') || ''; } catch (e) {}
   b.textContent = '🏠 출퇴근 홈' + (who ? ' · ' + who : '');
-  b.style.cssText = 'position:fixed;left:1rem;bottom:1rem;z-index:9;background:#2f6fe4;color:#fff;border:none;border-radius:99px;padding:.9rem 1.6rem;font-size:1.15rem;font-weight:800;box-shadow:0 6px 20px rgba(0,0,0,.35)';
-  document.body.appendChild(b);
+  b.className = 'kioskHome';
+  var tools = document.querySelector('#clock .tools');
+  tools.insertBefore(b, tools.firstChild); // 맨 위 첫 칸
   function home(){ location.href = back; }
   b.onclick = home;
+  // 출근한 사람은 대시보드를 자유롭게 · 아무도 안 만지고 10분이 지나면 출퇴근 화면으로
   var last = Date.now();
   ['pointerdown','keydown'].forEach(function(t){ document.addEventListener(t, function(){ last = Date.now(); }, true); });
-  setInterval(function(){
-    if (Date.now() - last > 3 * 60e3) home();
-    // 설정 창이나 다른 창이 열려 있으면 버튼을 숨겨 아래 버튼(취소 등)을 가리지 않게
-    var busy = $('#settings').className === 'open' || [].some.call(document.querySelectorAll('.ovl'), function(o){ return !o.classList.contains('hide'); });
-    b.style.display = busy ? 'none' : '';
-  }, 500);
+  setInterval(function(){ if (Date.now() - last > 10 * 60e3 && $('#settings').className !== 'open') home(); }, 5000);
 })();
 /* ---------- 모드 (회사 / 집) ---------- */
 function applyMode(){

@@ -58,6 +58,7 @@ function doPost(e) {
   if (p.key !== KEY) return json_({ ok: false, error: 'unauthorized' });
   try {
     if (p.action === 'faceSet') return json_(faceSet_(p));
+    if (p.action === 'faceLearn') return json_(faceLearn_(p));
     return json_({ ok: false, error: '알 수 없는 동작' });
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
@@ -1018,6 +1019,40 @@ function faceSet_(p) {
     lock.releaseLock();
   }
   return { ok: true, name: name, n: d.length };
+}
+// 얼굴 인증에 성공할 때마다 그때 얼굴을 조금씩 더해 스스로 정확해지게
+// 처음 등록한 5장은 그대로 두고, 학습한 얼굴은 최근 15장까지만 (오래된 것부터 지움)
+const FACE_BASE = 5, FACE_MAX = 20;
+function faceDist_(a, b) { let s = 0; for (let i = 0; i < 128; i++) { const d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); }
+function faceLearn_(p) {
+  const name = String(p.name || '').trim();
+  const d = p.d;
+  if (!Array.isArray(d) || d.length !== 128 || d.some(v => typeof v !== 'number' || !isFinite(v))) return { ok: false, error: '얼굴 데이터가 올바르지 않아요' };
+  const cache = CacheService.getScriptCache();
+  if (cache.get('learn_' + name)) return { ok: true, skipped: 'wait' }; // 한 사람당 10분에 한 번
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return { ok: true, skipped: 'busy' };
+  try {
+    const sh = book_().getSheetByName('얼굴');
+    if (!sh || sh.getLastRow() < 2) return { ok: false, error: '등록된 얼굴이 없어요' };
+    const names = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0]).trim());
+    const i = names.indexOf(name);
+    if (i < 0) return { ok: false, error: '등록된 얼굴이 없어요' };
+    let list; try { list = JSON.parse(String(sh.getRange(i + 2, 3).getValue())); } catch (_) { list = []; }
+    const x = d.map(v => Math.round(v * 10000) / 10000);
+    const near = Math.min.apply(null, list.map(y => faceDist_(x, y)));
+    // 본인이 확실할 때만 (다른 사람 얼굴이 섞이지 않게), 이미 비슷한 게 있으면 더하지 않음
+    if (!(near < 0.42)) return { ok: true, skipped: 'far' };
+    if (near < 0.12) return { ok: true, skipped: 'same' };
+    list.push(x);
+    if (list.length > FACE_MAX) list.splice(FACE_BASE, list.length - FACE_MAX);
+    sh.getRange(i + 2, 3).setValue(JSON.stringify(list));
+    PropertiesService.getScriptProperties().setProperty('FACE_VER', String(Date.now()));
+    cache.put('learn_' + name, '1', 600);
+    return { ok: true, learned: true, n: list.length };
+  } finally {
+    lock.releaseLock();
+  }
 }
 function faceDel_(p) {
   const name = String(p.name || '').trim();

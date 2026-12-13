@@ -62,7 +62,7 @@ input,select{font:inherit;color:var(--text)}
 .bar h2{font-size:1.8rem;font-weight:800;flex:1;letter-spacing:-.02em}
 .bar .clk{font-size:1.5rem;font-weight:800;font-variant-numeric:tabular-nums}
 /* 탭 */
-.seg{display:grid;grid-template-columns:repeat(3,1fr);background:rgba(255,255,255,.45);border-radius:1.3rem;padding:.35rem;flex:none}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:rgba(255,255,255,.45);border-radius:1.3rem;padding:.35rem;flex:none}
 .seg button{padding:1rem 0;border-radius:1rem;font-size:1.3rem;font-weight:700;color:var(--muted)}
 .seg button.on{background:#fff;color:var(--blue);box-shadow:0 3px 10px rgba(60,90,150,.12)}
 .seg button.on[data-m="out"]{color:var(--purple)}
@@ -248,6 +248,7 @@ input,select{font:inherit;color:var(--text)}
     </div>
     <div class="r">
       <div class="btns">
+        <button type="button" class="hb hide" id="dashBtn" title="대시보드">🖥</button>
         <button type="button" class="hb" id="szBtn" title="글자 크기">가</button>
         <button type="button" class="hb" id="gear" title="길게 누르면 설정">⚙</button>
       </div>
@@ -275,9 +276,8 @@ input,select{font:inherit;color:var(--text)}
 <div class="scr hide" id="names">
   <div class="bar"><button type="button" class="back tap" data-home>← 홈</button><h2 id="nTitle" class="ell">출 / 퇴근</h2><span class="clk" id="nClock"></span></div>
   <div class="seg" id="seg">
-    <button type="button" data-m="auto" class="on">자동 전환</button>
-    <button type="button" data-m="in">출근</button>
-    <button type="button" data-m="out">퇴근</button>
+    <button type="button" data-m="in" class="on">☀️ 출근</button>
+    <button type="button" data-m="out">🌙 퇴근</button>
   </div>
   <button type="button" class="faceBig tap hide" id="faceAny">😀 얼굴로 출근 · 퇴근</button>
   <div id="pGuide"></div>
@@ -290,6 +290,7 @@ input,select{font:inherit;color:var(--text)}
   <div class="bar"><button type="button" class="back tap" data-home>← 홈</button><h2 id="meName" class="ell"></h2><span class="stchip" id="meSt"></span></div>
   <div class="body">
     <div class="acts" id="meActs"></div>
+    <button type="button" class="wide tap hide" id="meDash2">🖥 대시보드 열기</button>
     <button type="button" class="lockBtn tap" id="meUnlock">🔒 내 근무 기록 보기 <small>이번 달 근무 · 예약 · 연차 (PIN 또는 얼굴)</small></button>
     <div id="mePriv" class="hide">
       <div class="card today" id="meToday"></div>
@@ -478,6 +479,7 @@ function load(){
   return api({ action:'init', device:cfg.device || '' }).then(function(j){
     if (!j.ok) throw new Error(j.error || '오류');
     staff = j.staff || []; recent = j.recent || []; company = j.company || '';
+    if (j.workStart) workStart = j.workStart; if (j.workEnd) workEnd = j.workEnd;
     var nb = $('#notice'), ns = j.notices || [];
     nb.innerHTML = ns.map(function(t){ return '<div>📢 ' + esc(t) + '</div>'; }).join('');
     show(nb, ns.length > 0);
@@ -495,6 +497,7 @@ function stShort(s){
 function render(){
   var working = staff.filter(function(s){ return s.state === 'in'; });
   $('#hCount').textContent = '출근 중 ' + working.length + '명';
+  show($('#dashBtn'), working.length > 0); // 출근한 사람이 있으면 대시보드를 바로
   $('#tPunchSub').textContent = hasFaces() ? '얼굴 또는 PIN으로' : '이름 누르고 PIN 입력';
   $('#who').innerHTML = working.length ? working.map(function(s){
     return '<button type="button" class="wb tap ' + (s.detail === 'field' ? 'field' : '') + '" data-n="' + esc(s.name) + '"><span class="av">' + esc(s.name.charAt(0)) + '</span>' +
@@ -509,13 +512,15 @@ $('#who').addEventListener('click', function(ev){
 function byName(n){ return staff.filter(function(s){ return s.name === n; })[0] || (n ? { name:n, state:'none' } : null); }
 
 /* ---------- 이름 고르기 ---------- */
-var mode = 'punch', pmode = 'auto';
-var GUIDE = { auto:'누르면 <b>출근 ↔ 퇴근</b>이 자동으로 바뀌어요', in:'<b>출근</b>으로 기록해요', out:'<b>퇴근</b>으로 기록해요' };
+var mode = 'punch', pmode = 'in', workStart = 540, workEnd = 1080;
+var GUIDE = { in:'이름을 누르면 <b>출근</b>으로 기록해요', out:'이름을 누르면 <b>퇴근</b>으로 기록해요' };
+// 기본 탭: 근무 시간 절반 전엔 출근, 그 뒤엔 퇴근
+function defMode(){ var d = new Date(), m = d.getHours() * 60 + d.getMinutes(); return m < (workStart + workEnd) / 2 ? 'in' : 'out'; }
 function openNames(m){
   mode = m;
   $('#nTitle').textContent = m === 'punch' ? '출 / 퇴근' : '내 근무';
   show($('#seg'), m === 'punch'); show($('#recent'), m === 'punch');
-  setMode('auto');
+  setMode(defMode());
   go('names'); renderNames();
 }
 function setMode(m){
@@ -567,6 +572,7 @@ $('#chBtns').addEventListener('click', function(ev){
 });
 $('#chCancel').onclick = closeChoose;
 $('#tPunch').onclick = function(){ openNames('punch'); };
+$('#dashBtn').onclick = function(){ openDash(''); };
 $('#tMe').onclick = function(){ openNames('me'); };
 
 /* ---------- 인증 (PIN 또는 얼굴) ---------- */
@@ -659,6 +665,7 @@ function runTask(s, t, cred, fast){
   p.then(function(j){
     loading(false);
     if (!j.ok) {
+      if (t.kind === 'punch' && t.op === 'in' && /^이미/.test(j.error || '')) { if (viaPin) closePin(); loading(false); return showAlreadyIn(s); }
       var msg = (j.error || '오류') + (j.left > 0 ? ' (남은 횟수 ' + j.left + ')' : '');
       if (viaPin) return pinFail(msg);
       showFail(msg); return;
@@ -674,7 +681,7 @@ function runTask(s, t, cred, fast){
 function fastPunch(s, t, cred){
   closePin();
   var working = s.state === 'in', op = t.op;
-  if (op === 'in' && working) return showFail('이미 ' + (s.detail === 'field' ? '외근' : '근무') + ' 중이에요 (' + s.since + ' 출근)');
+  if (op === 'in' && working) return showAlreadyIn(s);
   if (op === 'out' && !working) return showFail('오늘 출근 기록이 없어요');
   var type = op === 'in' ? '출근' : op === 'out' ? '퇴근' : working ? '퇴근' : '출근';
   var now = new Date(), inMe = view === 'me';
@@ -692,6 +699,10 @@ function fastPunch(s, t, cred){
     fillResult(j, op);
     load(); if (inMe) refreshMe();
   }).catch(function(){ closeResult(false); showFail('네트워크 오류로 기록하지 못했어요 · 다시 해 주세요'); load(); });
+}
+// 이미 출근한 사람이 다시 출근: 기록은 그대로, 인증만 하고 홈/대시보드 고르기
+function showAlreadyIn(s){
+  showResult({ name:s.name, type:'출근', time:s.firstIn || s.since, already:true }, 'in', view === 'me');
 }
 function showFail(msg){
   clearInterval(resT);
@@ -726,7 +737,7 @@ function showResult(j, op, inMe){
   fillResult(j, op);
   resWho = j.name;
   // 출근하면: 홈으로 / 대시보드로 고르기
-  var choose = inn && !inMe && !j.dup;
+  var choose = inn; // 출근이면 언제나 홈 / 대시보드 고르기
   show($('#rBtns'), choose);
   beep(inn ? 880 : 660, .15); setTimeout(function(){ beep(inn ? 1320 : 990, .15); }, 160);
   startResultTimer(choose ? 10 : 5);
@@ -734,10 +745,11 @@ function showResult(j, op, inMe){
 function fillResult(j, op){
   if (!$('#result').classList.contains('open') || $('#result').classList.contains('fail')) return;
   var inn = j.type === '출근';
-  $('#rTitle').textContent = j.dup ? '이미 ' + j.type + ' 기록됨' : op === 'back' ? '사무실 복귀' : j.type + ' 완료';
+  $('#rTitle').textContent = j.already ? '인증 완료' : j.dup ? '이미 ' + j.type + ' 기록됨' : op === 'back' ? '사무실 복귀' : j.type + ' 완료';
   $('#rTime').textContent = j.time;
   var msg = '<b>' + esc(j.name) + '</b>님 ';
   if (op === 'back') msg += '다시 사무실 근무로 바꿨어요';
+  else if (j.already) msg += '이미 출근한 상태예요 (' + esc(j.time) + ' 출근)<br>어디로 갈까요?';
   else if (inn) {
     msg += '오늘도 좋은 하루 보내세요';
     if (j.lateMin > 0) msg += '<br><span class="late">정규 출근보다 ' + dur(j.lateMin) + ' 늦었어요</span>';
@@ -815,6 +827,7 @@ function renderMe(){
   $('#meName').textContent = j.name;
   var chip = $('#meSt'); chip.textContent = ST[d] || d; chip.className = 'stchip ' + d;
   show($('#meUnlock'), !j.unlocked); show($('#mePriv'), !!j.unlocked);
+  show($('#meDash2'), !j.unlocked && (d === 'in' || d === 'field')); // 출근한 사람은 PIN 없이 대시보드로
   renderActs(d);
   if (!j.unlocked) return;
   var work = j.todayWorkMin != null ? durS(j.todayWorkMin) : '-';
@@ -851,7 +864,7 @@ $('#meResv').addEventListener('click', function(ev){
   var b = ev.target.closest('[data-cancel]'); if (!b || !me) return;
   askAuth(byName(me.name), { kind:'unreserve', id:b.getAttribute('data-cancel') });
 });
-$('#meDash').onclick = function(){ openDash(me ? me.name : ''); };
+$('#meDash').onclick = $('#meDash2').onclick = function(){ openDash(me ? me.name : ''); };
 $('#meFace').onclick = function(){
   if (!me) return;
   var name = me.name;
@@ -1045,6 +1058,16 @@ function detect(v){
   DET_OPT = DET_OPT || new fa.TinyFaceDetectorOptions({ inputSize:224, scoreThreshold:0.5 });
   return fa.detectSingleFace(v, DET_OPT).withFaceLandmarks(true).withFaceDescriptor();
 }
+// 인증에 성공한 얼굴을 서버에 보내 조금씩 학습 (10분에 한 번, 비슷한 얼굴은 서버가 건너뜀)
+var learnAt = {};
+function faceLearn(name, desc){
+  if (!desc || Date.now() - (learnAt[name] || 0) < 10 * 60e3) return;
+  learnAt[name] = Date.now();
+  var x = Array.prototype.map.call(desc, function(v){ return Math.round(v * 10000) / 10000; });
+  apiPost({ action:'faceLearn', name:name, d:x }).then(function(j){
+    if (j && j.learned) { var f = faces.list.filter(function(f){ return f.name === name; })[0]; if (f) { f.d.push(x); if (f.d.length > 20) f.d.splice(5, f.d.length - 20); store.set('att.faces', faces); } }
+  }).catch(function(){});
+}
 function dist(a, b){ var s = 0; for (var i = 0; i < 128; i++) { var d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); }
 function bestOf(desc, f){ var m = 9; f.d.forEach(function(x){ m = Math.min(m, dist(desc, x)); }); return m; }
 var MATCH = 0.45, STRONG = 0.36; // 작을수록 엄격 · STRONG보다 가까우면 한 번에 통과
@@ -1053,7 +1076,7 @@ function faceVerify(name, ok){
   var me1 = faces.list.filter(function(f){ return f.name === name; })[0];
   if (!me1) { toast('등록된 얼굴이 없어요'); return; }
   faceStart(name + '님 확인', function(v){
-    var hits = 0, t0 = Date.now();
+    var hits = 0, t0 = Date.now(), lastD = null;
     (function step(){
       if (!faceStream) return;
       detect(v).then(function(r){
@@ -1062,9 +1085,9 @@ function faceVerify(name, ok){
         if (!r) { fcMsg('얼굴이 화면 가운데 오도록 해 주세요'); hits = 0; }
         else {
           var d = bestOf(r.descriptor, me1);
-          if (d < MATCH) { hits += d < STRONG ? 2 : 1; fcBar(hits / 2); fcMsg('확인 중…'); }
+          if (d < MATCH) { hits += d < STRONG ? 2 : 1; fcBar(hits / 2); fcMsg('확인 중…'); lastD = r.descriptor; }
           else { hits = 0; fcBar(0); fcMsg('다른 사람으로 보여요. 정면을 봐 주세요'); }
-          if (hits >= 2) { $('#fcWrap').className = 'ok'; fcMsg('✅ 확인됐어요'); beep(990, .12); setTimeout(function(){ faceClose(); ok(); }, 250); return; }
+          if (hits >= 2) { $('#fcWrap').className = 'ok'; fcMsg('✅ 확인됐어요'); beep(990, .12); faceLearn(name, lastD); setTimeout(function(){ faceClose(); ok(); }, 250); return; }
         }
         faceLoop = setTimeout(step, 60);
       }).catch(function(){ faceLoop = setTimeout(step, 300); });
@@ -1075,7 +1098,7 @@ function faceVerify(name, ok){
 function faceIdentify(ok){
   if (!faces.list.length) { toast('등록된 얼굴이 없어요'); return; }
   faceStart('얼굴로 인증', function(v){
-    var cand = '', hits = 0, t0 = Date.now();
+    var cand = '', hits = 0, t0 = Date.now(), lastD = null;
     (function step(){
       if (!faceStream) return;
       detect(v).then(function(r){
@@ -1087,9 +1110,9 @@ function faceIdentify(ok){
           var b0 = sc[0], b1 = sc[1];
           if (b0.d < MATCH && (!b1 || b1.d - b0.d > 0.06)) {
             var add = b0.d < STRONG ? 2 : 1;
-            hits = cand === b0.n ? hits + add : add; cand = b0.n; fcBar(hits / 2); fcMsg(b0.n + '님 맞나요? 확인 중…');
+            hits = cand === b0.n ? hits + add : add; cand = b0.n; lastD = r.descriptor; fcBar(hits / 2); fcMsg(b0.n + '님 맞나요? 확인 중…');
           } else { hits = 0; cand = ''; fcBar(0); fcMsg('등록된 얼굴을 찾는 중… (얼굴 등록은 내 근무에서)'); }
-          if (hits >= 2) { $('#fcWrap').className = 'ok'; fcMsg('✅ ' + cand + '님'); beep(990, .12); var n = cand; setTimeout(function(){ faceClose(); ok(n); }, 250); return; }
+          if (hits >= 2) { $('#fcWrap').className = 'ok'; fcMsg('✅ ' + cand + '님'); beep(990, .12); var n = cand; faceLearn(n, lastD); setTimeout(function(){ faceClose(); ok(n); }, 250); return; }
         }
         faceLoop = setTimeout(step, 60);
       }).catch(function(){ faceLoop = setTimeout(step, 500); });
