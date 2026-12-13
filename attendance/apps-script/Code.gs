@@ -34,6 +34,7 @@ function doGet(e) {
   if (p.key !== KEY) return json_({ ok: false, error: 'unauthorized' });
   try {
     if (p.action === 'punch') return json_(punch_(p));
+    if (p.action === 'me') return json_(me_(p));
     return json_(init_());
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
@@ -174,6 +175,33 @@ function punch_(p) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/* ---------- 개인 현황 (책상 대시보드용) ---------- */
+// 오늘 출퇴근 상태와 이번 달 연장·수당. PIN 없이 KEY만으로 조회하므로 KEY는 대시보드 스크립트에만 두세요.
+function me_(p) {
+  const name = String(p.name || '').trim();
+  const person = staff_().filter(s => s.name === name)[0];
+  if (!person) return { ok: false, error: '직원 탭에 없는 이름이에요' };
+  const now = new Date(), st = settings_();
+  const rep = buildReport_(Utilities.formatDate(now, TZ, 'yyyy-MM'));
+  const sum = rep.summary.filter(x => x.name === name)[0] || {};
+  const mine = recent_(800).filter(r => r.name === name && day_(r.t) === day_(now));
+  const last = mine[mine.length - 1];
+  const firstIn = mine.filter(r => r.type === '출근')[0];
+  const out = { ok: true, name: name, month: rep.month, state: last ? (last.type === '출근' ? 'in' : 'out') : 'none',
+    firstIn: firstIn ? clock_(firstIn.t) : '', lastOut: last && last.type === '퇴근' ? clock_(last.t) : '',
+    days: sum.days || 0, otMin: sum.ot || 0, nightMin: sum.night || 0, holMin: sum.hol || 0, pay: sum.pay || 0,
+    hasWage: person.wage > 0, late: sum.late || 0, miss: sum.miss || 0, unit: st.unit };
+  // 근무 중이면 지금 퇴근했을 때 기준 오늘 연장 (집계에는 아직 '퇴근 누락'으로 빠져 있음)
+  if (out.state === 'in' && last) {
+    const kind = kindOf_(now, st);
+    const x = overtimeOf_(minOfDay_(last.t), minOfDay_(now), st, kind);
+    out.todayOtMin = Math.floor(x.ot / st.unit) * st.unit;
+    out.todayWorkMin = x.work;
+    if (out.miss > 0) out.miss--; // 오늘 진행 중인 건 누락으로 치지 않음
+  }
+  return out;
 }
 
 function minOfDay_(d) { const s = clock_(d).split(':'); return (+s[0]) * 60 + (+s[1]); }

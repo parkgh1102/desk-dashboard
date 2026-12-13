@@ -3,6 +3,8 @@
  * - 구글 캘린더 일정, Gmail 안 읽은 메일 수
  * - 원격 메시지, 할 일 동기화, D-day (구글 시트)
  * - 카카오 톡캘린더 일정·할 일 (선택)
+ * - 내 근태 현황 (출퇴근 시스템과 연결, 선택)
+ * - 택배 배송 조회 (스마트택배 API, 선택)
  * - 버스·지하철 실시간 도착 (서울시 API, 키는 여기에만 저장되고 대시보드에는 노출되지 않음)
  *
  * 설정 방법은 SETUP.md 참고.
@@ -25,6 +27,15 @@ const KAKAO_REST_KEY = '';
 const KAKAO_SECRET = '';
 const KAKAO_REDIRECT = '';
 
+// 내 근태 현황 (선택): 출퇴근 시스템 웹 앱 주소(/exec)와 그 스크립트의 KEY. 대시보드에는 노출되지 않습니다.
+const ATT_URL = '';
+const ATT_KEY = '';
+
+// 택배 조회 (선택): 스마트택배 API 키 (tracking.sweettracker.co.kr → API KEY 관리, 프리 등급 월 1,000건)
+const PARCEL_KEY = '';
+// 같은 송장을 다시 조회하기까지의 간격(분). 무료 한도를 아끼려고 길게 잡았어요. 밤(22~7시)엔 3배.
+const PARCEL_EVERY_MIN = 60;
+
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if ((p.code || p.error) && p.state) return kakaoCallback_(p); // 카카오 로그인 후 돌아오는 주소 (state로 검증)
@@ -34,6 +45,8 @@ function doGet(e) {
     if (p.action === 'transit') return json_(transit_(p));
     if (p.action === 'news') return json_(news_(p));
     if (p.action === 'todo') return json_(todoOp_(p));
+    if (p.action === 'att') return json_(att_(p));
+    if (p.action === 'parcel') return json_(parcelOp_(p));
     return json_(calendar_());
   } catch (err) {
     return json_({ ok: false, error: String(err) });
@@ -305,10 +318,13 @@ function testKakao() {
  * 예) 프로젝트 마감 | 2026-12-20 |       → D-9
  *     월급날       | 2026-01-25 | 매월  → 매달 25일 기준
  *     엄마 생신    | 1970-03-02 | 매년
+ *     아빠 생신    | 1965-08-15 | 음력   → 음력 8월 15일을 매년 양력으로 바꿔서 계산
+ * 매년·음력 항목은 3일 전부터 대시보드 위쪽에 알림이 떠요.
  */
 function ddays_() {
   const sh = tab_(DDAY_TAB, ['이름', '날짜', '반복(매월/매년, 선택)'], sh => {
     sh.getRange('B2:B100').setNumberFormat('yyyy-mm-dd');
+    sh.getRange('C2:C100').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['매월', '매년', '음력'], true).setAllowInvalid(true).build());
   });
   if (!sh) return [];
   const n = sh.getLastRow();
@@ -356,6 +372,7 @@ function setupMessageSheet() {
   }
   todoSheet_();
   ddays_();
+  parcelSheet_();
   Logger.log('메시지 시트: https://docs.google.com/spreadsheets/d/' + id);
 }
 
@@ -363,7 +380,7 @@ function setupMessageSheet() {
 function onSheetEdit(e) {
   const r = e.range;
   const sh = r.getSheet();
-  if (sh.getName() === DDAY_TAB) return;
+  if (sh.getName() === DDAY_TAB || sh.getName() === PARCEL_TAB) return;
   if (r.getColumn() !== 1 || r.getRow() < 2) return;
   const t = sh.getRange(r.getRow(), 3);
   if (String(r.getValue()).trim()) { if (!t.getValue()) t.setValue(new Date()); } else t.clearContent();
@@ -399,6 +416,131 @@ function news_(p) {
   const out = { ok: true, items: items.slice(0, 24) };
   if (items.length) cache.put(ck, JSON.stringify(out), 900);
   return out;
+}
+
+/* ---------- 내 근태 현황 (출퇴근 시스템에 대신 물어봄, 5분 캐시) ---------- */
+function att_(p) {
+  if (!ATT_URL || !ATT_KEY) return { ok: false, error: 'not-configured' };
+  const name = String(p.name || '').trim();
+  if (!name) return { ok: false, error: '이름이 없어요' };
+  const cache = CacheService.getScriptCache(), ck = 'att_' + Utilities.base64EncodeWebSafe(Utilities.newBlob(name).getBytes());
+  const hit = cache.get(ck);
+  if (hit) return JSON.parse(hit);
+  const res = UrlFetchApp.fetch(ATT_URL + '?action=me&key=' + encodeURIComponent(ATT_KEY) + '&name=' + encodeURIComponent(name), { muteHttpExceptions: true, followRedirects: true });
+  let j;
+  try { j = JSON.parse(res.getContentText()); } catch (_) { return { ok: false, error: '출퇴근 시스템 응답 오류 (' + res.getResponseCode() + ')' }; }
+  if (j.ok) cache.put(ck, JSON.stringify(j), 300);
+  return j;
+}
+
+/* ---------- 택배 (스마트택배 API) ----------
+ * 택배 탭: A = 송장번호, B = 메모(선택), 나머지는 자동. 택배사는 송장번호로 자동 추정합니다.
+ * 배송 완료 후 이틀이 지나면 대시보드에서 사라집니다 (행은 시트에 남음).
+ */
+const PARCEL_TAB = '택배';
+const ST_API = 'https://info.sweettracker.co.kr/api/v1/';
+
+function parcelSheet_() {
+  return tab_(PARCEL_TAB, ['송장번호', '메모(선택)', '택배사(자동)', '상태(자동)', '완료 시각(자동)', '코드(자동)'], sh => {
+    sh.getRange('A2:A300').setNumberFormat('@'); // 앞자리 0이 지워지지 않게
+    sh.setColumnWidth(1, 170); sh.setColumnWidth(2, 200); sh.setColumnWidth(4, 260);
+  });
+}
+
+function stGet_(path, q) {
+  const url = ST_API + path + '?t_key=' + encodeURIComponent(PARCEL_KEY) + Object.keys(q).map(k => '&' + k + '=' + encodeURIComponent(q[k])).join('');
+  const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+  try { return JSON.parse(res.getContentText()); } catch (_) { return { status: false, msg: '응답 오류 (' + res.getResponseCode() + ')' }; }
+}
+
+// 송장 하나 조회. code가 없으면 추천 택배사를 차례로 시도
+function track_(inv, code) {
+  const tries = code ? [{ Code: code }] : ((stGet_('recommend', { t_invoice: inv }).Recommend) || []).slice(0, 4);
+  let lastErr = '택배사를 찾지 못했어요';
+  for (let i = 0; i < tries.length; i++) {
+    const j = stGet_('trackingInfo', { t_code: tries[i].Code, t_invoice: inv });
+    if (j && j.status !== false && (j.lastDetail || (j.trackingDetails && j.trackingDetails.length) || j.result === 'Y')) {
+      j._code = tries[i].Code; j._name = tries[i].Name || '';
+      return j;
+    }
+    if (j && j.msg) lastErr = j.msg;
+  }
+  return { status: false, msg: lastErr };
+}
+
+function companyName_(code) {
+  const cache = CacheService.getScriptCache();
+  let list = cache.get('st_companies');
+  if (!list) {
+    const j = stGet_('companylist', {});
+    list = JSON.stringify((j.Company || []).map(c => [c.Code, c.Name]));
+    cache.put('st_companies', list, 21600);
+  }
+  const hit = JSON.parse(list).filter(c => c[0] === code)[0];
+  return hit ? hit[1] : '';
+}
+
+function parcelOp_(p) {
+  if (!PARCEL_KEY) return { ok: false, error: 'not-configured' };
+  const sh = parcelSheet_();
+  if (!sh) return { ok: false, error: '시트 없음 (setupMessageSheet 먼저 실행)' };
+  const inv = String(p.inv || '').replace(/\D/g, '');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const n = sh.getLastRow();
+    const rows = n < 2 ? [] : sh.getRange(2, 1, n - 1, 6).getValues();
+    const idx = rows.findIndex(r => String(r[0]).replace(/\D/g, '') === inv);
+    if (p.op === 'add') {
+      if (inv.length < 9 || inv.length > 15) return { ok: false, error: '송장번호는 숫자 9~15자리예요' };
+      if (idx < 0) sh.appendRow([inv, String(p.memo || '').slice(0, 40), '', '', '', '']);
+    } else if (p.op === 'del') {
+      if (idx >= 0) sh.deleteRow(idx + 2);
+    }
+  } finally { lock.releaseLock(); }
+  return { ok: true, items: parcels_(sh) };
+}
+
+function parcels_(sh) {
+  const n = sh.getLastRow();
+  if (n < 2) return [];
+  const rows = sh.getRange(2, 1, n - 1, 6).getValues();
+  const cache = CacheService.getScriptCache();
+  const hour = +Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'H');
+  const ttl = PARCEL_EVERY_MIN * 60 * (hour >= 22 || hour < 7 ? 3 : 1);
+  const now = Date.now(), out = [];
+  rows.forEach((r, i) => {
+    const inv = String(r[0]).replace(/\D/g, '');
+    if (!inv) return;
+    const memo = String(r[1] || '').trim();
+    const doneAt = r[4] instanceof Date ? r[4] : null;
+    if (doneAt && now - doneAt.getTime() > 2 * 86400000) return;
+    if (doneAt) { out.push({ inv: inv, memo: memo, company: String(r[2] || ''), status: '배송완료', done: true, level: 6 }); return; }
+
+    let it = cache.get('pc_' + inv);
+    if (it) { out.push(JSON.parse(it)); return; }
+    const j = track_(inv, String(r[5] || '').trim());
+    const row = i + 2;
+    if (j.status === false) {
+      it = { inv: inv, memo: memo, company: String(r[2] || ''), status: '', error: j.msg || '조회 실패', level: 0 };
+      sh.getRange(row, 4).setValue('⚠ ' + it.error);
+    } else {
+      const last = j.lastDetail || (j.trackingDetails || []).slice(-1)[0] || {};
+      const company = String(r[2] || '') || j._name || companyName_(j._code);
+      const done = j.complete === true || j.complete === 'true' || +j.level === 6;
+      it = { inv: inv, memo: memo || j.itemName || '', company: company, status: last.kind || (done ? '배송완료' : '접수'),
+        where: last.where || '', time: last.timeString || '', level: +j.level || +last.level || 1, done: done };
+      sh.getRange(row, 3, 1, 4).setValues([[company, (it.status + ' ' + it.where + ' ' + it.time).trim(), done ? new Date() : '', j._code]]);
+      if (!memo && j.itemName) sh.getRange(row, 2).setValue(String(j.itemName).slice(0, 40));
+    }
+    cache.put('pc_' + inv, JSON.stringify(it), it.error ? 600 : ttl);
+    out.push(it);
+  });
+  return out;
+}
+
+function testParcel() {
+  Logger.log(JSON.stringify(parcelOp_({}), null, 1));
 }
 
 /* ---------- 교통 ---------- */
