@@ -27,7 +27,8 @@ const DEFAULT_SETTINGS = [
   ['야간 가산율', 0.5, '22:00~06:00 근무에 추가 (5인 미만 사업장이면 0으로)'],
   ['휴일 가산율(8시간 이내)', 1.5, '주말·휴일 근무'],
   ['휴일 가산율(8시간 초과)', 2.0, ''],
-  ['중복 기록 무시(분)', 2, '같은 사람이 이 시간 안에 다시 찍으면 무시']
+  ['중복 기록 무시(분)', 2, '같은 사람이 이 시간 안에 다시 찍으면 무시'],
+  ['요약 메일 받을 주소', '', '매달 1일 아침 지난달 근태 요약을 보낼 주소. 비우면 이 스크립트 주인 메일, 여러 명은 쉼표로, "끔"이면 안 보냄']
 ];
 
 function doGet(e) {
@@ -72,7 +73,8 @@ function settings_() {
     nightRate: num('야간 가산율', 0.5),
     hol8: num('휴일 가산율(8시간 이내)', 1.5),
     holOver: num('휴일 가산율(8시간 초과)', 2.0),
-    dup: num('중복 기록 무시(분)', 2)
+    dup: num('중복 기록 무시(분)', 2),
+    mailTo: String(s['요약 메일 받을 주소'] || '').trim()
   };
 }
 
@@ -356,7 +358,7 @@ function buildReport_(month) {
 
   const sum = {};
   staff.map(s => s.name).concat(detail.map(x => x.name)).forEach(nm => {
-    if (!sum[nm]) sum[nm] = { name: nm, days: 0, work: 0, ot: 0, night: 0, hol: 0, pay: 0, late: 0, miss: 0 };
+    if (!sum[nm]) sum[nm] = { name: nm, days: 0, work: 0, ot: 0, night: 0, hol: 0, pay: 0, late: 0, miss: 0, vac: 0 };
   });
   detail.forEach(x => {
     const s = sum[x.name];
@@ -417,6 +419,9 @@ function onOpen() {
     .addItem('지난 달 집계', 'reportLastMonth')
     .addSeparator()
     .addItem('공휴일 가져오기 (올해·내년)', 'importHolidays')
+    .addSeparator()
+    .addItem('지난 달 요약 메일 지금 보내기', 'sendLastMonthMail')
+    .addItem('이번 달(지금까지) 요약 메일 보내기', 'sendThisMonthMail')
     .addToUi();
 }
 
@@ -445,6 +450,68 @@ function onAttendanceEdit(e) {
   if (label === REPORT_NOW) reportThisMonth(); else reportLastMonth();
   r.setValue(false);
 }
+
+/* ---------- 월말 근태 요약 메일 ----------
+ * 매달 1일 8~9시 사이 지난달 집계를 '요약 메일 받을 주소'로 보냅니다.
+ * 처음 한 번 편집기에서 setupMonthlyMail 을 실행하면 (메일 권한 허용 후) 예약되고, 이번 달 지금까지 요약이 시험으로 발송됩니다. */
+function setupMonthlyMail() {
+  const have = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
+  if (have.indexOf('monthlyMail') < 0) ScriptApp.newTrigger('monthlyMail').timeBased().onMonthDay(1).atHour(8).inTimezone(TZ).create();
+  addMissingSettings_(sheet_('설정'));
+  const to = sendSummaryMail_(Utilities.formatDate(new Date(), TZ, 'yyyy-MM'), true);
+  Logger.log(to ? '예약 완료! 시험 메일을 보냈어요 → ' + to : '예약은 했지만 받을 주소가 "끔"이라 시험 메일은 안 보냈어요');
+}
+function monthlyMail() {
+  const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1);
+  const month = Utilities.formatDate(d, TZ, 'yyyy-MM');
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('mailed_' + month)) return; // 같은 달 두 번 보내지 않음
+  if (sendSummaryMail_(month, false)) props.setProperty('mailed_' + month, new Date().toISOString());
+}
+function sendLastMonthMail() { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); sendSummaryMail_(Utilities.formatDate(d, TZ, 'yyyy-MM'), false); }
+function sendThisMonthMail() { sendSummaryMail_(Utilities.formatDate(new Date(), TZ, 'yyyy-MM'), true); }
+
+function mailRecipients_(st) {
+  if (/^(끔|off|없음)$/i.test(st.mailTo)) return '';
+  return st.mailTo || Session.getEffectiveUser().getEmail();
+}
+function sendSummaryMail_(month, partial) {
+  const st = settings_();
+  const to = mailRecipients_(st);
+  if (!to) return '';
+  const rep = writeReport_(month); // 집계 탭도 최신으로
+  const sh = book_().getSheetByName(month + ' 집계');
+  const url = book_().getUrl() + (sh ? '#gid=' + sh.getSheetId() : '');
+  const [y, m] = month.split('-');
+  const title = (st.company ? '[' + st.company + '] ' : '') + y + '년 ' + (+m) + '월 근태 요약' + (partial ? ' (' + Utilities.formatDate(new Date(), TZ, 'M월 d일') + '까지)' : '');
+  const hr = min => { const h = Math.floor(min / 60), mm = min % 60; return min ? (h ? h + '시간' : '') + (mm ? (h ? ' ' : '') + mm + '분' : '') : '–'; };
+  const won = n => n ? Number(n).toLocaleString('ko-KR') + '원' : '–';
+  const td = 'padding:6px 8px;border-bottom:1px solid #e5e7eb;text-align:right;white-space:nowrap';
+  const th = td.replace('text-align:right', 'text-align:right;background:#f3f4f6;font-weight:600');
+  const rows = rep.summary;
+  const head = ['이름', '근무일', '총 근무', '연장', '야간', '휴일', '휴가', '지각', '누락', '추가수당'];
+  let html = '<div style="font-family:sans-serif;color:#111;font-size:14px">' +
+    '<h2 style="margin:0 0 4px">' + esc_(title) + '</h2>' +
+    '<div style="color:#666;margin-bottom:14px">합계: 근무 ' + hr(sum_(rep.summary, 'work')) + ' · 연장 ' + hr(sum_(rep.summary, 'ot')) +
+    ' · 추가수당 <b>' + won(sum_(rep.summary, 'pay')) + '</b></div>' +
+    '<table style="border-collapse:collapse;font-size:13px"><tr>' + head.map((h, i) => '<th style="' + (i ? th : th.replace('text-align:right', 'text-align:left')) + '">' + h + '</th>').join('') + '</tr>' +
+    rows.map(x => '<tr><td style="' + td.replace('text-align:right', 'text-align:left') + '"><b>' + esc_(x.name) + '</b></td>' +
+      [x.days + '일', hr(x.work), hr(x.ot), hr(x.night), hr(x.hol), x.vac ? x.vac + '일' : '–', x.late ? x.late + '회' : '–',
+       x.miss ? '<span style="color:#c2410c;font-weight:600">' + x.miss + '건</span>' : '–', won(x.pay)].map(v => '<td style="' + td + '">' + v + '</td>').join('') + '</tr>').join('') +
+    '</table>';
+  const miss = rep.detail.filter(x => /누락/.test(x.note));
+  if (miss.length) {
+    html += '<h3 style="margin:18px 0 6px;color:#c2410c">확인이 필요한 기록 ' + miss.length + '건</h3><ul style="margin:0;padding-left:18px">' +
+      miss.map(x => '<li>' + x.date.slice(5).replace('-', '/') + ' (' + x.wd + ') ' + esc_(x.name) + ' — ' + esc_(x.note) + '</li>').join('') +
+      '</ul><div style="color:#666;margin-top:4px">기록 탭에서 고친 뒤 메뉴 [근태 → ' + (partial ? '이번' : '지난') + ' 달 집계]를 다시 실행하세요.</div>';
+  }
+  html += '<p style="margin-top:18px"><a href="' + url + '">시트에서 일별 상세 보기 →</a></p>' +
+    '<p style="color:#888;font-size:12px">추가수당 = 시급 × (연장×' + rep.settings.otRate + ' + 야간×' + rep.settings.nightRate +
+    ' + 휴일×' + rep.settings.hol8 + '/' + rep.settings.holOver + '). 시급이 비어 있는 직원은 수당이 0원으로 계산됩니다. 받을 주소는 설정 탭 \'요약 메일 받을 주소\'에서 바꿀 수 있어요.</p></div>';
+  MailApp.sendEmail({ to: to, subject: title, htmlBody: html, name: (st.company || '출퇴근') + ' 근태' });
+  return to;
+}
+function esc_(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
 
 /* ---------- 처음 한 번: 편집기에서 setup 실행 ---------- */
 // 시트에 붙은 스크립트면 그 시트를, 따로 만든 스크립트면 '출퇴근 기록' 시트를 새로 만들어 씁니다.
@@ -491,6 +558,7 @@ function setup() {
   const have = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
   if (have.indexOf('onAttendanceEdit') < 0) ScriptApp.newTrigger('onAttendanceEdit').forSpreadsheet(ss).onEdit().create();
   if (have.indexOf('autoReport') < 0) ScriptApp.newTrigger('autoReport').timeBased().everyHours(1).create();
+  if (have.indexOf('monthlyMail') < 0) ScriptApp.newTrigger('monthlyMail').timeBased().onMonthDay(1).atHour(8).inTimezone(TZ).create();
 
   importHolidays();
   Logger.log('준비 완료! 시트 주소: ' + ss.getUrl());
