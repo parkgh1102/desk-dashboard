@@ -193,6 +193,13 @@ function me_(p) {
     firstIn: firstIn ? clock_(firstIn.t) : '', lastOut: last && last.type === '퇴근' ? clock_(last.t) : '',
     days: sum.days || 0, otMin: sum.ot || 0, nightMin: sum.night || 0, holMin: sum.hol || 0, pay: sum.pay || 0,
     hasWage: person.wage > 0, late: sum.late || 0, miss: sum.miss || 0, unit: st.unit };
+  // 주간 리포트용 일별 근무·연장 (월초면 지난달도)
+  let det = rep.detail;
+  if (+Utilities.formatDate(now, TZ, 'd') < 8) {
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 15);
+    det = buildReport_(Utilities.formatDate(prev, TZ, 'yyyy-MM')).detail.concat(det);
+  }
+  out.daily = det.filter(x => x.name === name).map(x => ({ d: x.date, work: x.work, ot: x.ot }));
   // 근무 중이면 지금 퇴근했을 때 기준 오늘 연장 (집계에는 아직 '퇴근 누락'으로 빠져 있음)
   if (out.state === 'in' && last) {
     const kind = kindOf_(now, st);

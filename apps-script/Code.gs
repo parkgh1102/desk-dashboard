@@ -51,6 +51,9 @@ function doGet(e) {
     if (p.action === 'att') return json_(att_(p));
     if (p.action === 'parcel') return json_(parcelOp_(p));
     if (p.action === 'busfind') return json_(busFind_(p));
+    if (p.action === 'status') return json_(status_(p));
+    if (p.action === 'office') return json_(office_());
+    if (p.action === 'month') return json_(month_(p));
     if (p.action === 'route') return json_(route_(p));
     return json_(calendar_());
   } catch (err) {
@@ -64,24 +67,7 @@ function calendar_() {
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const end = new Date(start.getTime() + 7 * 86400000); // 오늘부터 일주일
 
-  const cals = CALENDAR_IDS.length
-    ? CALENDAR_IDS.map(id => id === 'primary' ? CalendarApp.getDefaultCalendar() : CalendarApp.getCalendarById(id)).filter(Boolean)
-    : CalendarApp.getAllCalendars().filter(c => c.isSelected() && !c.isHidden());
-
-  const events = [];
-  cals.forEach(cal => {
-    cal.getEvents(start, end).forEach(ev => {
-      try { if (ev.getMyStatus() === CalendarApp.GuestStatus.NO) return; } catch (_) {}
-      events.push({
-        title: ev.getTitle(),
-        start: ev.getStartTime().toISOString(),
-        end: ev.getEndTime().toISOString(),
-        allDay: ev.isAllDayEvent(),
-        location: ev.getLocation() || '',
-        color: cal.getColor()
-      });
-    });
-  });
+  const events = googleEvents_(start, end);
   let kakao = null;
   if (kakaoReady_()) {
     kakao = { ok: true };
@@ -97,6 +83,88 @@ function calendar_() {
   try { todos = allTodos_(); } catch (_) {}
   try { ddays = ddays_(); } catch (_) {}
   return { ok: true, events: events, unread: unread, messages: messages_(), todos: todos, ddays: ddays, kakao: kakao, updated: now.toISOString() };
+}
+
+function googleEvents_(start, end) {
+  const cals = CALENDAR_IDS.length
+    ? CALENDAR_IDS.map(id => id === 'primary' ? CalendarApp.getDefaultCalendar() : CalendarApp.getCalendarById(id)).filter(Boolean)
+    : CalendarApp.getAllCalendars().filter(c => c.isSelected() && !c.isHidden());
+  const events = [];
+  cals.forEach(cal => {
+    cal.getEvents(start, end).forEach(ev => {
+      try { if (ev.getMyStatus() === CalendarApp.GuestStatus.NO) return; } catch (_) {}
+      events.push({
+        title: ev.getTitle(),
+        start: ev.getStartTime().toISOString(),
+        end: ev.getEndTime().toISOString(),
+        allDay: ev.isAllDayEvent(),
+        location: ev.getLocation() || '',
+        color: cal.getColor()
+      });
+    });
+  });
+  return events;
+}
+
+/* ---------- 월간 달력: 그 달 일정 + 공휴일 (10분 캐시) ---------- */
+function month_(p) {
+  const m = String(p.ym || '').match(/^(\d{4})-(\d{1,2})$/);
+  const now = new Date();
+  const y = m ? +m[1] : now.getFullYear(), mo = m ? +m[2] - 1 : now.getMonth();
+  const ck = 'month_' + y + '_' + mo, cache = CacheService.getScriptCache();
+  const hit = cache.get(ck);
+  if (hit) return JSON.parse(hit);
+  const start = new Date(y, mo, 1), end = new Date(y, mo + 1, 1);
+  const events = googleEvents_(start, end).map(e => ({ title: e.title, start: e.start, end: e.end, allDay: e.allDay, color: e.color }));
+  if (kakaoReady_()) { try { kakaoEvents_(start, end).forEach(e => events.push({ title: e.title, start: e.start, end: e.end, allDay: e.allDay, color: e.color })); } catch (_) {} }
+  events.sort((a, b) => a.start < b.start ? -1 : 1);
+  const holidays = {};
+  try {
+    const tz = Session.getScriptTimeZone();
+    const hc = CalendarApp.getCalendarById('ko.south_korea#holiday@group.v.calendar.google.com');
+    if (hc) hc.getEvents(start, end).forEach(ev => {
+      if (!/공휴일|public holiday/i.test(ev.getDescription() || '공휴일')) return;
+      const d = ev.getAllDayStartDate ? ev.getAllDayStartDate() : ev.getStartTime();
+      holidays[Utilities.formatDate(d, tz, 'yyyy-MM-dd')] = ev.getTitle();
+    });
+  } catch (_) {}
+  const out = { ok: true, ym: y + '-' + ('0' + (mo + 1)).slice(-2), events: events, holidays: holidays };
+  const txt = JSON.stringify(out);
+  if (txt.length < 95000) cache.put(ck, txt, 600);
+  return out;
+}
+
+/* ---------- 자리 상태 (상태 탭: A2 = 문구, B2 = 돌아올 시각(선택), C2 = 설정 시각) ----------
+ * 폰 시트 앱에서 A2에 "회의 중"이라고 적으면 대시보드에 크게 떠요. 지우면 사라져요. */
+const STATUS_TAB = '상태';
+function status_(p) {
+  const sh = tab_(STATUS_TAB, ['상태 문구 (지우면 해제)', '돌아올 시각(선택, 예: 14:30)', '설정 시각(자동)'], sh => {
+    sh.getRange('B2').setNumberFormat('@');
+  });
+  if (!sh) return { ok: false, error: '시트 없음 (setupMessageSheet 먼저 실행)' };
+  if (p.op === 'set') {
+    sh.getRange(2, 1, 1, 3).setValues([[String(p.text || '').slice(0, 40), String(p.until || '').slice(0, 10), new Date()]]);
+  } else if (p.op === 'clear') {
+    sh.getRange(2, 1, 1, 3).clearContent();
+  }
+  const r = sh.getRange(2, 1, 1, 3).getValues()[0];
+  const tz = Session.getScriptTimeZone();
+  const until = r[1] instanceof Date ? Utilities.formatDate(r[1], tz, 'HH:mm') : String(r[1] || '').trim();
+  return { ok: true, text: String(r[0] || '').trim(), until: until, at: r[2] instanceof Date ? r[2].toISOString() : '' };
+}
+
+/* ---------- 사무실 출근 현황 (출퇴근 시스템, 1분 캐시) ---------- */
+function office_() {
+  if (!ATT_URL || !ATT_KEY) return { ok: false, error: 'not-configured' };
+  const cache = CacheService.getScriptCache(), hit = cache.get('office');
+  if (hit) return JSON.parse(hit);
+  const res = UrlFetchApp.fetch(ATT_URL + '?key=' + encodeURIComponent(ATT_KEY), { muteHttpExceptions: true, followRedirects: true });
+  let j;
+  try { j = JSON.parse(res.getContentText()); } catch (_) { return { ok: false, error: '출퇴근 시스템 응답 오류' }; }
+  if (!j.ok) return { ok: false, error: j.error || '출퇴근 시스템 오류' };
+  const out = { ok: true, company: j.company || '', staff: (j.staff || []).map(s => ({ name: s.name, state: s.state, since: s.since, firstIn: s.firstIn })) };
+  cache.put('office', JSON.stringify(out), 60);
+  return out;
 }
 
 /* ---------- 시트 탭 (메시지 시트 안에 자동 생성) ---------- */
@@ -324,12 +392,13 @@ function testKakao() {
  *     월급날       | 2026-01-25 | 매월  → 매달 25일 기준
  *     엄마 생신    | 1970-03-02 | 매년
  *     아빠 생신    | 1965-08-15 | 음력   → 음력 8월 15일을 매년 양력으로 바꿔서 계산
- * 매년·음력 항목은 3일 전부터 대시보드 위쪽에 알림이 떠요.
+ *     재활용       | 2026-01-01 | 매주 화  → 매주 화요일 아침에 알림 (여러 요일: 매주 월목)
+ * 매년·음력 항목은 3일 전부터, 매주 항목은 그날(전날 저녁부터) 대시보드 위쪽에 알림이 떠요.
  */
 function ddays_() {
   const sh = tab_(DDAY_TAB, ['이름', '날짜', '반복(매월/매년, 선택)'], sh => {
     sh.getRange('B2:B100').setNumberFormat('yyyy-mm-dd');
-    sh.getRange('C2:C100').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['매월', '매년', '음력'], true).setAllowInvalid(true).build());
+    sh.getRange('C2:C100').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['매월', '매년', '음력', '매주 월', '매주 화', '매주 수', '매주 목', '매주 금'], true).setAllowInvalid(true).build());
   });
   if (!sh) return [];
   const n = sh.getLastRow();
@@ -386,6 +455,7 @@ function onSheetEdit(e) {
   const r = e.range;
   const sh = r.getSheet();
   if (sh.getName() === DDAY_TAB || sh.getName() === PARCEL_TAB) return;
+  if (sh.getName() === STATUS_TAB && r.getRow() !== 2) return;
   if (r.getColumn() !== 1 || r.getRow() < 2) return;
   const t = sh.getRange(r.getRow(), 3);
   if (String(r.getValue()).trim()) { if (!t.getValue()) t.setValue(new Date()); } else t.clearContent();
