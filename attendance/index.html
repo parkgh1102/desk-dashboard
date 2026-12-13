@@ -144,8 +144,8 @@ input,select{font:inherit;color:var(--text)}
 /* 야간 큰 시계 */
 #nightOv{position:fixed;inset:0;background:#000;z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#9aa6bb;cursor:pointer;user-select:none}
 #nightOv.hide{display:none}
-#nightOv .nt{font-size:10rem;font-weight:800;color:#c9d2e3;font-variant-numeric:tabular-nums;letter-spacing:-.03em;line-height:1}
-#nightOv .nd{font-size:2rem;margin-top:1rem;font-weight:600}
+#nightOv .nt{font-size:6.5rem;font-weight:800;color:#c9d2e3;font-variant-numeric:tabular-nums;letter-spacing:-.03em;line-height:1}
+#nightOv .nd{font-size:1.6rem;margin-top:.8rem;font-weight:600}
 #nightOv .nh{position:absolute;bottom:2.5rem;font-size:1.1rem;color:#4c5566}
 #nightOv .in{transition:transform 2s;text-align:center}
 /* 휴가·외근 창 위에 인증·결과 창이 뜨게 */
@@ -520,7 +520,7 @@ function nightCheck(d){
   if (d.getSeconds() === 0 || !$('#nightD').textContent) {
     $('#nightD').textContent = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + DAYS.charAt(d.getDay()) + '요일';
     // 번인 방지: 1분마다 살짝 이동
-    $('#nightOv .in').style.transform = 'translate(' + Math.round(Math.random() * 30 - 15) + 'px,' + Math.round(Math.random() * 60 - 30) + 'px)';
+    $('#nightOv .in').style.transform = 'translate(' + Math.round(Math.random() * 12 - 6) + 'px,' + Math.round(Math.random() * 24 - 12) + 'px)';
   }
 }
 $('#nightOv').addEventListener('click', function(){ lastTouch = Date.now(); nightOn = false; show($('#nightOv'), false); goHome(); });
