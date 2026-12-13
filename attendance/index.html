@@ -133,6 +133,10 @@ input,select{font:inherit;color:var(--text)}
 /* 모달 */
 .modal{position:fixed;inset:0;background:rgba(25,35,60,.45);display:none;align-items:center;justify-content:center;z-index:10}
 .modal.open{display:flex}
+/* 휴가·외근 창 위에 인증·결과 창이 뜨게 */
+#pin,#choose{z-index:11}
+#result,#loading{z-index:13}
+#face{z-index:12}
 .sheet{background:#f7faff;border-radius:1.8rem;width:min(92vw,34rem);max-height:94vh;overflow-y:auto;padding:1.5rem 1.4rem;text-align:center;box-shadow:0 20px 60px rgba(20,40,80,.3)}
 #pinTitle{font-size:2rem;font-weight:800}
 #pinHint{color:var(--muted);font-size:1.1rem;margin:.3rem 0 1rem;min-height:1.5rem}
