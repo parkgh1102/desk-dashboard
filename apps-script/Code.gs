@@ -57,6 +57,8 @@ function doGet(e) {
     if (p.action === 'status') return json_(status_(p));
     if (p.action === 'office') return json_(p.op ? officeOp_(p) : office_());
     if (p.action === 'month') return json_(month_(p));
+    if (p.action === 'evadd') return json_(evAdd_(p));
+    if (p.action === 'evdel') return json_(evDel_(p));
     if (p.action === 'route') return json_(route_(p));
     if (p.action === 'call') return json_(call_(p));
     if (p.action === 'oil') return json_(oil_(p));
@@ -98,17 +100,61 @@ function googleEvents_(start, end) {
   cals.forEach(cal => {
     cal.getEvents(start, end).forEach(ev => {
       try { if (ev.getMyStatus() === CalendarApp.GuestStatus.NO) return; } catch (_) {}
+      let ec = ''; try { ec = ev.getColor(); } catch (_) {}
+      let rec = false; try { rec = ev.isRecurringEvent(); } catch (_) {}
       events.push({
+        id: ev.getId(), rec: rec,
         title: ev.getTitle(),
         start: ev.getStartTime().toISOString(),
         end: ev.getEndTime().toISOString(),
         allDay: ev.isAllDayEvent(),
         location: ev.getLocation() || '',
-        color: cal.getColor()
+        desc: String(ev.getDescription() || '').slice(0, 300),
+        color: EV_COLORS[ec] || cal.getColor()
       });
     });
   });
   return events;
+}
+
+/* ---------- 일정 추가 · 삭제 (대시보드 달력에서) ---------- */
+// 구글 캘린더 일정 색 (1~11)
+const EV_COLORS = { '1': '#7986cb', '2': '#33b679', '3': '#8e24aa', '4': '#e67c73', '5': '#f6bf26', '6': '#f4511e', '7': '#039be5', '8': '#616161', '9': '#3f51b5', '10': '#0b8043', '11': '#d50000' };
+function ymdParts_(s) { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? [+m[1], +m[2] - 1, +m[3]] : null; }
+function hmParts_(s) { const m = String(s || '').match(/^(\d{1,2}):(\d{2})$/); return m ? [+m[1], +m[2]] : null; }
+function clearMonth_(y, mo) { CacheService.getScriptCache().remove('month_' + y + '_' + mo); }
+function evAdd_(p) {
+  const title = String(p.title || '').trim().slice(0, 120);
+  const d = ymdParts_(p.date), d2 = ymdParts_(p.endDate || p.date);
+  if (!title) return { ok: false, error: '내용을 입력하세요' };
+  if (!d || !d2) return { ok: false, error: '날짜가 올바르지 않아요' };
+  const cal = CalendarApp.getDefaultCalendar();
+  const opt = {}; if (p.desc) opt.description = String(p.desc).slice(0, 1000); if (p.loc) opt.location = String(p.loc).slice(0, 200);
+  let ev;
+  if (String(p.allDay) === '1') {
+    const a = new Date(d[0], d[1], d[2]), b = new Date(d2[0], d2[1], d2[2] + 1);
+    if (b <= a) return { ok: false, error: '끝나는 날이 시작일보다 빨라요' };
+    ev = b - a > 86400000 * 1.5 ? cal.createAllDayEvent(title, a, b, opt) : cal.createAllDayEvent(title, a, opt);
+  } else {
+    const s = hmParts_(p.start), e = hmParts_(p.end);
+    if (!s) return { ok: false, error: '시작 시각이 올바르지 않아요' };
+    const a = new Date(d[0], d[1], d[2], s[0], s[1]);
+    const b = e ? new Date(d2[0], d2[1], d2[2], e[0], e[1]) : new Date(a.getTime() + 3600000);
+    if (b <= a) return { ok: false, error: '끝나는 시각이 시작보다 늦어야 해요' };
+    ev = cal.createEvent(title, a, b, opt);
+  }
+  if (EV_COLORS[String(p.color || '')]) ev.setColor(String(p.color));
+  clearMonth_(d[0], d[1]); clearMonth_(d2[0], d2[1]);
+  return { ok: true, id: ev.getId() };
+}
+function evDel_(p) {
+  const ev = CalendarApp.getEventById(String(p.id || ''));
+  if (!ev) return { ok: false, error: '일정을 찾지 못했어요' };
+  try { if (ev.isRecurringEvent()) return { ok: false, error: '반복 일정은 구글 캘린더에서 지워 주세요' }; } catch (_) {}
+  const s = ev.getStartTime(), e = ev.getEndTime();
+  ev.deleteEvent();
+  clearMonth_(s.getFullYear(), s.getMonth()); clearMonth_(e.getFullYear(), e.getMonth());
+  return { ok: true };
 }
 
 /* ---------- 월간 달력: 그 달 일정 + 공휴일 (10분 캐시) ---------- */
@@ -120,7 +166,7 @@ function month_(p) {
   const hit = cache.get(ck);
   if (hit) return JSON.parse(hit);
   const start = new Date(y, mo, 1), end = new Date(y, mo + 1, 1);
-  const events = googleEvents_(start, end).map(e => ({ title: e.title, start: e.start, end: e.end, allDay: e.allDay, color: e.color }));
+  const events = googleEvents_(start, end).map(e => ({ id: e.id, rec: e.rec, title: e.title, start: e.start, end: e.end, allDay: e.allDay, color: e.color, location: e.location, desc: e.desc }));
   if (kakaoReady_()) { try { kakaoEvents_(start, end).forEach(e => events.push({ title: e.title, start: e.start, end: e.end, allDay: e.allDay, color: e.color })); } catch (_) {} }
   events.sort((a, b) => a.start < b.start ? -1 : 1);
   const holidays = {};

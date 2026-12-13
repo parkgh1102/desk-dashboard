@@ -163,21 +163,34 @@ function schedules_(today) {
 }
 
 // 단말기 연결 기록 (5분에 한 번만 저장)
-function heartbeat_(device) {
+// 단말기 살아 있음 기록. id(단말기마다 고유)가 있으면 이름이 바뀌어도 같은 단말기로 봄
+function heartbeat_(device, id) {
   device = String(device || '').trim().slice(0, 30);
+  id = String(id || '').replace(/[^\w-]/g, '').slice(0, 40);
   if (!device) return;
+  const k = id ? 'id:' + id : device;
   const cache = CacheService.getScriptCache();
-  if (cache.get('hbw_' + device)) return;
-  cache.put('hbw_' + device, '1', 280);
-  const props = PropertiesService.getScriptProperties();
-  const hb = JSON.parse(props.getProperty('HB') || '{}');
-  hb[device] = new Date().toISOString();
-  props.setProperty('HB', JSON.stringify(hb));
+  if (cache.get('hbw_' + k + '|' + device)) return; // 이름이 바뀌면 바로 반영
+  cache.put('hbw_' + k + '|' + device, '1', 280);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(3000)) return;
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const hb = JSON.parse(props.getProperty('HB') || '{}');
+    if (id) {
+      // 예전 방식(이름으로만 기록)과 같은 이름은 정리
+      Object.keys(hb).forEach(x => { if (typeof hb[x] === 'string') delete hb[x]; });
+      hb[k] = { n: device, t: new Date().toISOString() };
+    } else hb[k] = new Date().toISOString();
+    props.setProperty('HB', JSON.stringify(hb));
+  } finally { lock.releaseLock(); }
 }
 function devices_() {
   const hb = JSON.parse(PropertiesService.getScriptProperties().getProperty('HB') || '{}'), now = Date.now();
-  return Object.keys(hb).map(k => ({ name: k, last: hb[k], min: Math.round((now - new Date(hb[k]).getTime()) / 60000) }))
-    .filter(d => d.min < 3 * 1440); // 3일 넘게 안 보인 단말기는 치움
+  return Object.keys(hb).map(k => {
+    const v = hb[k], name = typeof v === 'string' ? k : v.n, last = typeof v === 'string' ? v : v.t;
+    return { name: name, last: last, min: Math.round((now - new Date(last).getTime()) / 60000) };
+  }).filter(d => d.min < 3 * 1440); // 3일 넘게 안 보인 단말기는 치움
 }
 
 function notices_(today) {
@@ -229,7 +242,7 @@ function clock_(d) { return Utilities.formatDate(d, TZ, 'HH:mm'); }
 /* ---------- 단말기 API ---------- */
 function init_(p) {
   p = p || {};
-  heartbeat_(p.device);
+  heartbeat_(p.device, p.devId);
   try { applyDue_(false); } catch (_) {}
   const now = new Date(), today = day_(now);
   const all = recent_(1500);
