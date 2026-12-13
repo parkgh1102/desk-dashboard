@@ -254,6 +254,19 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 
 /* 화면 끄기 · 브리핑 */
 #away{position:fixed;inset:0;z-index:30;background:#000;cursor:pointer}
+#camTest{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.8);display:flex;align-items:center;justify-content:center}
+#camTest.hide{display:none}
+.ctBox{background:var(--panel);border-radius:20px;padding:1.2rem;width:min(94vw,520px);text-align:center}
+.ctBox h3{margin-bottom:.8rem}
+.ctView{position:relative;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:4/3}
+#ctVid{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+#ctFlash{position:absolute;left:50%;top:1rem;transform:translateX(-50%);background:#1fa463;color:#fff;font-weight:800;border-radius:99px;padding:.5rem 1.1rem;opacity:0;transition:opacity .2s}
+#ctFlash.on{opacity:1}
+.ctMeter{position:relative;height:1rem;border-radius:99px;background:var(--line);margin:1rem 0 .4rem;overflow:hidden}
+.ctMeter i{position:absolute;left:0;top:0;bottom:0;width:0;background:#2f6fe4;transition:width .2s}
+.ctMeter i.hit{background:#1fa463}
+.ctMeter b{position:absolute;top:0;bottom:0;width:3px;background:#e5484d}
+#ctMsg{font-weight:700;font-size:1.1rem}
 .bsec{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:.9rem 1rem;margin:.7rem .9rem 0}
 .bh{font-size:.85rem;color:var(--muted);font-weight:700;margin-bottom:.4rem}
 .bbig{font-size:2.2rem;font-weight:800;line-height:1.2}
@@ -650,6 +663,16 @@ body.portrait #clock{flex:none}
   <div id="bsList"></div>
 </div>
 
+<div id="camTest" class="hide">
+  <div class="ctBox">
+    <h3>📷 카메라 감지 테스트</h3>
+    <div class="ctView"><video id="ctVid" playsinline muted autoplay></video><div id="ctFlash">움직임 감지!</div></div>
+    <div class="ctMeter"><i id="ctLvl"></i><b id="ctTh"></b></div>
+    <p id="ctMsg">손을 흔들거나 카메라 앞을 지나가 보세요</p>
+    <p class="hint" id="ctStat"></p>
+    <div class="acts"><button type="button" class="btn" id="ctClose">닫기</button></div>
+  </div>
+</div>
 <div id="settings">
   <form class="modal" id="setForm">
     <h2>설정</h2>
@@ -736,10 +759,12 @@ body.portrait #clock{flex:none}
       <label>몇 분 동안 움직임이 없으면<input type="number" min="1" max="120" name="awayMin"></label>
     </div>
     <p class="hint" id="presInfo"></p>
+    <div class="row"><button type="button" class="btn ghost" id="camTestBtn" style="flex:none">📷 카메라 감지 테스트</button></div>
     <div class="row">
       <label class="chk"><input type="checkbox" name="voiceOn"> 음성 알림 (일정 알림 · 타이머 · 퇴근 시간)</label>
       <button type="button" class="btn ghost" id="voiceTest" style="flex:none">🔊 음성 테스트</button>
     </div>
+    <p class="hint" id="voiceInfo"></p>
     <div class="row">
       <label class="chk"><input type="checkbox" name="briefAuto"> 아침에 처음 다가가면 브리핑 자동 표시</label>
       <label>시작 (시)<input type="number" min="0" max="23" name="briefFrom"></label>
@@ -2277,7 +2302,19 @@ function renderPresInfo(){
 }
 
 /* ---------- 음성 알림 ---------- */
+function ttsState(){ try { return window.Kiosk && window.Kiosk.ttsStatus ? window.Kiosk.ttsStatus() : ''; } catch (e) { return ''; } }
+var TTS_MSG = { 'no-engine':'🔇 이 기기에 음성 엔진(TTS)이 설치돼 있지 않아요', 'no-korean':'🔇 음성 엔진에 한국어 음성이 없어요', 'init':'음성 엔진 준비 중… 잠시 뒤 다시 눌러 주세요' };
+function renderVoiceInfo(){
+  var el = $('#voiceInfo'); if (!el) return;
+  var st = ttsState();
+  if (st && st !== 'ok') {
+    el.innerHTML = esc(TTS_MSG[st] || st) + (st !== 'init' ? '<br><button type="button" class="btn ghost" id="ttsInstall">⬇ ' + (st === 'no-korean' ? '한국어 음성 받기' : '구글 음성 엔진 설치 (Play 스토어)') + '</button>' : '');
+    var b = $('#ttsInstall'); if (b) b.onclick = function(){ try { window.Kiosk.openTtsInstall(); } catch (e) {} };
+  } else if (st === 'ok') el.textContent = '✅ 음성 엔진 준비됨 · 볼륨은 기기의 미디어 볼륨을 따라요';
+  else el.textContent = window.speechSynthesis ? '' : '이 브라우저는 음성을 지원하지 않아요';
+}
 function say(text, force){
+  var tst = ttsState(); if (tst && tst !== 'ok' && tst !== 'no-korean') return false;
   if (!force && (!cfg.voiceOn || isNight())) return false;
   var f = window.fully;
   try { if (f && typeof f.textToSpeech === 'function') { f.textToSpeech(String(text), 'ko_KR'); return true; } } catch (e) {}
@@ -2556,6 +2593,7 @@ function openSettings(){
   pendingIp = null; renderNetInfo();
   $('#settings').className = 'open';
   if (form.elements.presenceOn.checked) startCam();
+  renderVoiceInfo();
   renderPresInfo();
 }
 var pendingIp = null;
@@ -2571,7 +2609,43 @@ $('#netBtn').onclick = function(){
     .catch(function(){ $('#netInfo').textContent = '네트워크를 확인하지 못했어요'; });
 };
 function closeSettings(){ $('#settings').className = ''; if (!cfg.presenceOn) stopCam(); }
-$('#voiceTest').onclick = function(){ this.textContent = say('안녕하세요. 음성 알림이 이렇게 들려요.', true) ? '🔊 재생했어요' : '🔇 이 기기엔 음성 엔진이 없어요'; };
+$('#voiceTest').onclick = function(){ this.textContent = say('안녕하세요. 음성 알림이 이렇게 들려요.', true) ? '🔊 재생했어요' : '🔇 소리를 낼 수 없어요'; renderVoiceInfo(); };
+
+/* 카메라 감지 테스트: 화면 끄기 기능과 같은 방식(32×24 밝기 변화 4% 이상)으로 판단 */
+var ct = {};
+$('#camTestBtn').onclick = function(){
+  var hadCam = !!cam.st; stopCam(); ct = { hadCam:hadCam, hits:0 };
+  show($('#camTest'), true);
+  $('#ctTh').style.left = '20%'; // 기준선 4% = 막대 20% 지점 (막대 끝 = 20%)
+  $('#ctMsg').textContent = '카메라를 켜는 중…'; $('#ctStat').textContent = '';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $('#ctMsg').textContent = '⚠ 이 브라우저에선 카메라를 쓸 수 없어요'; return; }
+  navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user', width:{ ideal:320 }, height:{ ideal:240 } }, audio:false }).then(function(st){
+    if ($('#camTest').classList.contains('hide')) { st.getTracks().forEach(function(t){ t.stop(); }); return; }
+    ct.st = st; var v = $('#ctVid'); v.srcObject = st; try { v.play(); } catch (e) {}
+    var c = document.createElement('canvas'); c.width = 32; c.height = 24; ct.x = c.getContext('2d');
+    $('#ctMsg').textContent = '손을 흔들거나 카메라 앞을 지나가 보세요';
+    ct.timer = setInterval(function(){
+      if (v.readyState < 2) return;
+      var px; try { ct.x.drawImage(v, 0, 0, 32, 24); px = ct.x.getImageData(0, 0, 32, 24).data; } catch (e) { return; }
+      var n = 768, g = new Uint8Array(n), i, ch = 0, sum = 0;
+      for (i = 0; i < n; i++) { g[i] = (px[i * 4] * 3 + px[i * 4 + 1] * 6 + px[i * 4 + 2]) / 10; sum += g[i]; }
+      if (ct.prev) for (i = 0; i < n; i++) if (Math.abs(g[i] - ct.prev[i]) > 24) ch++;
+      ct.prev = g;
+      var pct = ch / n * 100, hit = pct > 4, lum = Math.round(sum / n);
+      var lv = $('#ctLvl'); lv.style.width = Math.min(100, pct * 5) + '%'; lv.className = hit ? 'hit' : '';
+      if (hit) { ct.hits++; $('#ctFlash').className = 'on'; clearTimeout(ct.ft); ct.ft = setTimeout(function(){ $('#ctFlash').className = ''; }, 900); }
+      $('#ctStat').textContent = '변화 ' + pct.toFixed(1) + '% (4% 넘으면 감지) · 감지 ' + ct.hits + '번 · 밝기 ' + lum + (lum < 25 ? ' — 너무 어두워요' : '');
+    }, 700);
+  }).catch(function(e){
+    $('#ctMsg').textContent = '⚠ ' + (e && /NotAllowed|Security|Permission/i.test(e.name) ? '카메라 권한이 없어요' : e && /NotFound|Overconstrained/i.test(e.name) ? '카메라를 찾지 못했어요' : '카메라를 열지 못했어요 (' + (e && e.name || '오류') + ')');
+  });
+};
+$('#ctClose').onclick = function(){
+  clearInterval(ct.timer); if (ct.st) ct.st.getTracks().forEach(function(t){ t.stop(); });
+  $('#ctVid').srcObject = null; show($('#camTest'), false);
+  var re = ct.hadCam || form.elements.presenceOn.checked; ct = {};
+  if (re) startCam(true);
+};
 form.elements.presenceOn.addEventListener('change', function(){ if (this.checked) startCam(true); renderPresInfo(); });
 $('#gear').onclick = openSettings;
 $('#setCancel').onclick = closeSettings;

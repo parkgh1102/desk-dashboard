@@ -94,9 +94,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        tts = new TextToSpeech(this, st -> {
-            if (st == TextToSpeech.SUCCESS) { tts.setLanguage(Locale.KOREAN); ttsReady = true; }
-        });
+        initTts();
 
         if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
@@ -144,6 +142,21 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         hideBars();
+        if (!ttsReady) initTts(); // 음성 엔진을 새로 설치하고 돌아온 경우
+    }
+
+    /* ---------- 음성 (TTS) ---------- */
+    String ttsState = "init"; // init | ok | no-engine | no-korean
+    void initTts() {
+        if (tts != null) { try { tts.shutdown(); } catch (Exception e) {} }
+        ttsState = "init";
+        tts = new TextToSpeech(this, st -> {
+            if (st != TextToSpeech.SUCCESS) { ttsState = "no-engine"; ttsReady = false; return; }
+            int r = tts.setLanguage(Locale.KOREAN);
+            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) { ttsState = "no-korean"; ttsReady = true; }
+            else { ttsState = "ok"; ttsReady = true; }
+        });
+        ui.postDelayed(() -> { if ("init".equals(ttsState)) ttsState = "no-engine"; }, 8000);
     }
 
     @Override
@@ -268,6 +281,24 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void stopSpeak() { if (ttsReady) tts.stop(); }
+
+        /** ok | no-engine | no-korean | init */
+        @JavascriptInterface public String ttsStatus() { return ttsState; }
+
+        /** 음성 엔진(구글 음성 합성) 설치 화면 / 한국어 음성 데이터 설치 화면 열기 */
+        @JavascriptInterface public void openTtsInstall() {
+            ui.post(() -> {
+                try {
+                    if ("no-korean".equals(ttsState)) {
+                        startActivity(new Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        return;
+                    }
+                    startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=com.google.android.tts")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (Exception e) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.tts")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception e2) {}
+                }
+            });
+        }
 
         /** 0~255, 음수면 시스템 설정 따름 */
         @JavascriptInterface public void setBrightness(final int v) {
