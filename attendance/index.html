@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>출퇴근</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--panel2:#1f2630;--line:#2a323d;--text:#e9eef4;--muted:#9aa6b2;--dim:#66717d;--in:#2fbf71;--out:#4c8dff;--warn:#ff6b6b;--late:#ffb020}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;user-select:none}
+html{font-size:calc(9.5px + 1.45vmin)}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Noto Sans KR","Malgun Gothic",sans-serif;height:100vh;overflow:hidden}
+#app{height:100%;display:flex;flex-direction:column;padding:1.2rem;gap:1rem;transition:transform 2s}
+header{background:var(--panel);border-radius:1.2rem;padding:1.2rem 1.4rem;text-align:center;flex:none}
+#company{color:var(--muted);font-size:1rem;letter-spacing:.05em;min-height:1.3rem}
+#time{font-size:5.2rem;font-weight:200;line-height:1.05;font-variant-numeric:tabular-nums}
+#date{color:var(--muted);font-size:1.15rem}
+#status{font-size:.85rem;color:var(--dim);margin-top:.4rem;min-height:1.1rem}
+#status.err{color:var(--warn)}
+.guide{text-align:center;color:var(--muted);font-size:1.1rem;flex:none}
+#staff{flex:1;overflow-y:auto;display:grid;grid-template-columns:1fr 1fr;gap:.8rem;align-content:start;padding-bottom:.5rem}
+.p{background:var(--panel);border:2px solid var(--line);border-radius:1.1rem;padding:1.1rem 1rem;min-height:6.4rem;display:flex;flex-direction:column;justify-content:center;gap:.45rem;cursor:pointer;transition:transform .08s}
+.p:active{transform:scale(.97);background:var(--panel2)}
+.p .nm{font-size:1.6rem;font-weight:700}
+.p .st{font-size:.95rem;color:var(--dim);display:flex;align-items:center;gap:.4rem}
+.p .st i{width:.7rem;height:.7rem;border-radius:50%;background:var(--dim);display:inline-block}
+.p.in{border-color:#2fbf7155}.p.in .st{color:var(--in)}.p.in .st i{background:var(--in)}
+.p.out .st{color:var(--muted)}.p.out .st i{background:var(--out)}
+.empty{grid-column:1/-1;text-align:center;color:var(--muted);padding:3rem 1rem;line-height:1.7}
+/* PIN 입력 */
+.modal{position:fixed;inset:0;background:#000c;display:none;align-items:center;justify-content:center;z-index:10}
+.modal.open{display:flex}
+.sheet{background:var(--panel);border-radius:1.4rem;width:min(92vw,30rem);padding:1.6rem 1.4rem;text-align:center}
+#pinName{font-size:2rem;font-weight:700}
+#pinHint{color:var(--muted);font-size:1.05rem;margin:.3rem 0 1rem;min-height:1.4rem}
+#pinHint.err{color:var(--warn)}
+#dots{display:flex;justify-content:center;gap:1.1rem;margin-bottom:1.3rem}
+#dots span{width:1.25rem;height:1.25rem;border-radius:50%;border:2px solid var(--muted)}
+#dots span.on{background:var(--text);border-color:var(--text)}
+#dots.shake{animation:shake .35s}
+@keyframes shake{25%{transform:translateX(-.6rem)}75%{transform:translateX(.6rem)}}
+#pad{display:grid;grid-template-columns:repeat(3,1fr);gap:.7rem}
+#pad button{font:inherit;font-size:2rem;height:4.6rem;border-radius:1rem;border:none;background:var(--panel2);color:var(--text)}
+#pad button:active{background:var(--line)}
+#pad button.fn{font-size:1.2rem;color:var(--muted)}
+#pad.busy{opacity:.4;pointer-events:none}
+/* 결과 */
+#result .sheet{padding:2.4rem 1.4rem}
+#rIcon{font-size:4rem}
+#rTitle{font-size:2.2rem;font-weight:800;margin:.4rem 0}
+#rTime{font-size:3.4rem;font-weight:200;font-variant-numeric:tabular-nums}
+#rMsg{color:var(--muted);font-size:1.15rem;margin-top:.6rem;line-height:1.6}
+#rMsg b{color:var(--text)}
+#result.in .sheet{border:3px solid var(--in)}#result.in #rTitle{color:var(--in)}
+#result.out .sheet{border:3px solid var(--out)}#result.out #rTitle{color:var(--out)}
+.late{color:var(--late)!important}
+/* 설정 */
+#settings .sheet{text-align:left}
+#settings h2{font-size:1.3rem;margin-bottom:1rem}
+#settings label{display:block;color:var(--muted);font-size:.95rem;margin-bottom:.8rem}
+#settings input{display:block;width:100%;margin-top:.3rem;font:inherit;font-size:1.05rem;padding:.7rem;border-radius:.7rem;border:1px solid var(--line);background:var(--bg);color:var(--text)}
+.row{display:flex;gap:.6rem;justify-content:flex-end;margin-top:1rem}
+.btn{font:inherit;font-size:1.05rem;padding:.75rem 1.3rem;border-radius:.8rem;border:none;background:var(--out);color:#fff}
+.btn.ghost{background:var(--panel2);color:var(--text)}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="head">
+    <div id="company"></div>
+    <div id="time">--:--</div>
+    <div id="date"></div>
+    <div id="status"></div>
+  </header>
+  <div class="guide">이름을 누르고 PIN을 입력하세요</div>
+  <div id="staff"></div>
+</div>
+
+<div class="modal" id="pin">
+  <div class="sheet">
+    <div id="pinName"></div>
+    <div id="pinHint"></div>
+    <div id="dots"><span></span><span></span><span></span><span></span></div>
+    <div id="pad"></div>
+  </div>
+</div>
+
+<div class="modal" id="result">
+  <div class="sheet">
+    <div id="rIcon"></div>
+    <div id="rTitle"></div>
+    <div id="rTime"></div>
+    <div id="rMsg"></div>
+  </div>
+</div>
+
+<div class="modal" id="settings">
+  <form class="sheet" id="setForm">
+    <h2>단말기 설정</h2>
+    <label>Apps Script 웹 앱 주소<input name="scriptUrl" placeholder="https://script.google.com/macros/s/.../exec"></label>
+    <label>비밀 키<input name="key" type="password"></label>
+    <label>단말기 이름 (기록에 남음)<input name="device" placeholder="예: 출입구"></label>
+    <div class="row"><button type="button" class="btn ghost" id="setCancel">닫기</button><button class="btn">저장</button></div>
+  </form>
+</div>
+
+<script>
+(function(){
+'use strict';
+var $ = function(s){ return document.querySelector(s); };
+var store = {
+  get: function(k, d){ try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set: function(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
+function pad2(n){ return (n < 10 ? '0' : '') + n; }
+function dur(min){ min = Math.max(0, Math.round(min || 0)); var h = Math.floor(min / 60), m = min % 60; return (h ? h + '시간 ' : '') + (m || !h ? m + '분' : '').trim(); }
+
+var cfg = store.get('att.cfg', { scriptUrl:'', key:'', device:'' });
+
+/* 설정 가져오기: 주소 끝에 #cfg=<base64url JSON> */
+(function(){
+  var m = location.hash.match(/cfg=([^&]+)/);
+  if (!m) return;
+  try {
+    var b = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    var o = JSON.parse(decodeURIComponent(escape(atob(b))));
+    ['scriptUrl','key','device'].forEach(function(k){ if (o[k] != null) cfg[k] = String(o[k]); });
+    store.set('att.cfg', cfg);
+  } catch (e) {}
+  history.replaceState(null, '', location.pathname + location.search);
+})();
+
+function api(params){
+  var q = Object.keys(params).map(function(k){ return k + '=' + encodeURIComponent(params[k]); }).join('&');
+  return fetch(cfg.scriptUrl + '?key=' + encodeURIComponent(cfg.key) + '&' + q).then(function(r){ return r.json(); });
+}
+
+/* ---------- 시계 ---------- */
+var DAYS = '일월화수목금토';
+function tick(){
+  var d = new Date();
+  $('#time').textContent = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  $('#date').textContent = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + DAYS.charAt(d.getDay()) + '요일';
+}
+tick(); setInterval(tick, 1000);
+
+/* ---------- 직원 목록 ---------- */
+var staff = [], lastOk = null;
+function status(msg, err){ var el = $('#status'); el.textContent = msg || ''; el.className = err ? 'err' : ''; }
+function load(){
+  if (!cfg.scriptUrl || !cfg.key) { render(); status('설정이 필요해요 · 시계를 3초간 누르세요', true); return Promise.resolve(); }
+  return api({ action:'init' }).then(function(j){
+    if (!j.ok) throw new Error(j.error || '오류');
+    staff = j.staff || [];
+    $('#company').textContent = j.company || '';
+    lastOk = new Date(); status((cfg.device ? cfg.device + ' · ' : '') + '연결됨');
+    render();
+  }).catch(function(e){ status('⚠ 서버 연결 실패 · ' + (e.message || ''), true); });
+}
+function render(){
+  var box = $('#staff');
+  if (!staff.length) {
+    box.innerHTML = '<div class="empty">' + (cfg.scriptUrl ? '직원이 없어요.<br>구글 시트의 "직원" 탭에 이름과 PIN을 넣어 주세요.' : '단말기 설정이 필요해요.<br>시계를 3초간 눌러 설정을 여세요.') + '</div>';
+    return;
+  }
+  box.innerHTML = staff.map(function(s, i){
+    var st = s.state === 'in' ? '근무 중 · ' + s.since + ' 출근' : s.state === 'out' ? '퇴근 · ' + s.since : '미출근';
+    return '<div class="p ' + s.state + '" data-i="' + i + '"><div class="nm">' + esc(s.name) + '</div><div class="st"><i></i>' + esc(st) + '</div></div>';
+  }).join('');
+}
+$('#staff').addEventListener('click', function(ev){
+  var el = ev.target.closest('.p'); if (!el) return;
+  openPin(staff[+el.getAttribute('data-i')]);
+});
+
+/* ---------- PIN 입력 ---------- */
+var who = null, pin = '', idle = null;
+(function(){
+  var keys = ['1','2','3','4','5','6','7','8','9','취소','0','⌫'];
+  $('#pad').innerHTML = keys.map(function(k){ return '<button type="button" class="' + (/\d/.test(k) ? '' : 'fn') + '" data-k="' + k + '">' + k + '</button>'; }).join('');
+})();
+function openPin(s){
+  who = s; pin = ''; drawDots();
+  $('#pinName').textContent = s.name;
+  var next = s.state === 'in' ? '퇴근' : '출근';
+  hint(next + ' 기록 · PIN 4자리를 입력하세요');
+  $('#pad').className = '';
+  $('#pin').className = 'modal open';
+  bumpIdle();
+}
+function closePin(){ $('#pin').className = 'modal'; who = null; pin = ''; clearTimeout(idle); }
+function bumpIdle(){ clearTimeout(idle); idle = setTimeout(closePin, 20000); }
+function hint(t, err){ var el = $('#pinHint'); el.textContent = t; el.className = err ? 'err' : ''; }
+function drawDots(){ var ds = $('#dots').children; for (var i = 0; i < ds.length; i++) ds[i].className = i < pin.length ? 'on' : ''; }
+$('#pad').addEventListener('click', function(ev){
+  var k = ev.target.getAttribute('data-k'); if (!k) return;
+  bumpIdle();
+  if (k === '취소') return closePin();
+  if (k === '⌫') { pin = pin.slice(0, -1); drawDots(); return; }
+  if (pin.length >= 4) return;
+  pin += k; drawDots();
+  if (pin.length === 4) submit();
+});
+$('#pin').addEventListener('click', function(ev){ if (ev.target.id === 'pin') closePin(); });
+
+function submit(){
+  var s = who;
+  $('#pad').className = 'busy'; hint('기록 중…');
+  api({ action:'punch', name:s.name, pin:pin, device:cfg.device || '' }).then(function(j){
+    if (!j.ok) {
+      pin = ''; drawDots(); $('#pad').className = '';
+      $('#dots').className = 'shake'; setTimeout(function(){ $('#dots').className = ''; }, 400);
+      hint((j.error || '오류') + (j.left > 0 ? ' (남은 횟수 ' + j.left + ')' : ''), true);
+      beep(220, .25);
+      return;
+    }
+    closePin(); showResult(j); load();
+  }).catch(function(){
+    pin = ''; drawDots(); $('#pad').className = '';
+    hint('네트워크 오류 · 다시 시도하세요', true); beep(220, .25);
+  });
+}
+
+/* ---------- 결과 ---------- */
+var resT = null;
+function showResult(j){
+  var inn = j.type === '출근';
+  $('#result').className = 'modal open ' + (inn ? 'in' : 'out');
+  $('#rIcon').textContent = inn ? '☀️' : '🌙';
+  $('#rTitle').textContent = j.dup ? '이미 ' + j.type + ' 기록됨' : j.type + ' 완료';
+  $('#rTime').textContent = j.time;
+  var msg = '<b>' + esc(j.name) + '</b>님 ';
+  if (inn) {
+    msg += '오늘도 좋은 하루 보내세요';
+    if (j.lateMin > 0) msg += '<br><span class="late">정규 출근보다 ' + dur(j.lateMin) + ' 늦었어요</span>';
+  } else {
+    msg += '수고하셨어요';
+    if (j.workMin != null) msg += '<br>오늘 근무 <b>' + dur(j.workMin) + '</b>' + (j.since ? ' (' + j.since + '~)' : '');
+    if (j.holiday) msg += '<br>휴일 근무로 기록돼요';
+    else if (j.otMin > 0) msg += '<br>연장 근무 <b>' + dur(j.otMin) + '</b>';
+  }
+  $('#rMsg').innerHTML = msg;
+  beep(inn ? 880 : 660, .15); setTimeout(function(){ beep(inn ? 1320 : 990, .15); }, 160);
+  clearTimeout(resT); resT = setTimeout(function(){ $('#result').className = 'modal'; }, 4500);
+}
+$('#result').addEventListener('click', function(){ clearTimeout(resT); $('#result').className = 'modal'; });
+
+var ac = null;
+function beep(freq, len){
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    var o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.value = freq; o.connect(g); g.connect(ac.destination);
+    g.gain.setValueAtTime(.25, ac.currentTime); g.gain.exponentialRampToValueAtTime(.001, ac.currentTime + len);
+    o.start(); o.stop(ac.currentTime + len);
+  } catch (e) {}
+}
+
+/* ---------- 설정: 시계를 3초간 누르기 ---------- */
+var pressT = null;
+function pressStart(){ pressT = setTimeout(openSettings, 3000); }
+function pressEnd(){ clearTimeout(pressT); }
+['touchstart','mousedown'].forEach(function(e){ $('#head').addEventListener(e, pressStart); });
+['touchend','touchcancel','mouseup','mouseleave'].forEach(function(e){ $('#head').addEventListener(e, pressEnd); });
+var form = $('#setForm');
+function openSettings(){
+  form.scriptUrl.value = cfg.scriptUrl; form.key.value = cfg.key; form.device.value = cfg.device;
+  $('#settings').className = 'modal open';
+}
+$('#setCancel').onclick = function(){ $('#settings').className = 'modal'; };
+form.addEventListener('submit', function(ev){
+  ev.preventDefault();
+  cfg = { scriptUrl: form.scriptUrl.value.trim(), key: form.key.value.trim(), device: form.device.value.trim() };
+  store.set('att.cfg', cfg);
+  $('#settings').className = 'modal';
+  load();
+});
+
+/* ---------- 주기 작업 ---------- */
+load();
+setInterval(function(){ if (!who) load(); }, 60e3);
+// 자정이 지나면 상태 초기화를 위해 다시 불러오기, 화면 번인 방지로 살짝 이동
+setInterval(function(){ var x = (Math.random() * 6 - 3).toFixed(1), y = (Math.random() * 6 - 3).toFixed(1); $('#app').style.transform = 'translate(' + x + 'px,' + y + 'px)'; }, 180e3);
+// 새 버전이 올라오면 자동 새로고침
+var sig0 = null;
+function checkUpdate(){
+  if (!/^https?:/.test(location.protocol) || who) return;
+  fetch(location.pathname + '?v=' + Date.now(), { cache:'no-store' }).then(function(r){ return r.ok ? r.text() : null; }).then(function(t){
+    if (!t) return;
+    var h = 0; for (var i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+    var s = t.length + ':' + h;
+    if (sig0 === null) sig0 = s; else if (s !== sig0) location.replace(location.pathname + '?r=' + Date.now());
+  }).catch(function(){});
+}
+checkUpdate(); setInterval(checkUpdate, 30 * 60e3);
+document.addEventListener('visibilitychange', function(){ if (!document.hidden) { load(); checkUpdate(); } });
+})();
+</script>
+</body>
+</html>
