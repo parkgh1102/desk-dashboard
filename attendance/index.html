@@ -263,9 +263,9 @@ var K = window.Kiosk || null; // 전용 앱(APK) 안에서 열렸을 때만 있�
 var cfg = store.get('att.cfg', { scriptUrl:'', key:'', device:'', dashUrl:'' });
 
 /* 설정 가져오기: 주소 끝에 #cfg=<base64url JSON> */
-(function(){
+function importCfg(){
   var m = location.hash.match(/cfg=([^&]+)/);
-  if (!m) return;
+  if (!m) return false;
   try {
     var b = m[1].replace(/-/g, '+').replace(/_/g, '/');
     var o = JSON.parse(decodeURIComponent(escape(atob(b))));
@@ -273,7 +273,11 @@ var cfg = store.get('att.cfg', { scriptUrl:'', key:'', device:'', dashUrl:'' });
     store.set('att.cfg', cfg);
   } catch (e) {}
   history.replaceState(null, '', location.pathname + location.search);
-})();
+  return true;
+}
+importCfg();
+// 전용 앱이 설정 링크를 다시 보내면(주소 뒤 #만 바뀜) 바로 반영
+window.addEventListener('hashchange', function(){ if (importCfg()) { load(); toast('✅ 단말기 설정을 저장했어요'); } });
 
 function api(params){
   var q = Object.keys(params).map(function(k){ return k + '=' + encodeURIComponent(params[k]); }).join('&');
