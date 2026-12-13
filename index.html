@@ -48,6 +48,7 @@ button:active{transform:scale(.96);opacity:.85}
 /* 시계 */
 #clock{display:flex;flex-direction:column;flex:1 1 auto;padding:.8rem 1.05rem 1rem}
 .tools{display:flex;align-items:center;gap:.45rem}
+#work{display:none!important} /* 근무·사무실 칸 없앰 — 출퇴근 홈 화면에서 확인 (생일 D-day용 직원 정보는 계속 받음) */
 .kioskHome{background:linear-gradient(135deg,#3b7cf0,#2f6fe4);color:#fff;border:none;border-radius:14px;height:3.4rem;padding:0 1.1rem 0 .8rem;display:flex;align-items:center;gap:.55rem;white-space:nowrap;flex:none;box-shadow:0 4px 14px rgba(47,111,228,.32);font-family:inherit}
 .kioskHome .hi{font-size:1.6rem;line-height:1}
 .kioskHome .ht{display:flex;flex-direction:column;align-items:flex-start;line-height:1.15}
@@ -766,12 +767,12 @@ body.portrait #clock{flex:none}
     </div>
     <div class="row">
       <label class="chk"><input type="checkbox" name="c_weather"> 날씨</label>
-      <label class="chk"><input type="checkbox" name="c_work"> 근무 (진행 바·내 근태)</label>
+      <label class="chk hide"><input type="checkbox" name="c_work"> 근무 (진행 바·내 근태)</label>
       <label class="chk"><input type="checkbox" name="c_transit"> 교통</label>
       <label class="chk"><input type="checkbox" name="c_agenda"> 일정</label>
       <label class="chk"><input type="checkbox" name="c_todo"> 할 일</label>
       <label class="chk"><input type="checkbox" name="c_parcel"> 택배</label>
-      <label class="chk"><input type="checkbox" name="c_office"> 사무실 출근 현황</label>
+      <label class="chk hide"><input type="checkbox" name="c_office"> 사무실 출근 현황</label>
       <label class="chk"><input type="checkbox" name="c_lunch"> 점심 추천</label>
       <label class="chk"><input type="checkbox" name="c_memo"> 메모판</label>
     </div>
