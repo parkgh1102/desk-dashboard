@@ -2,7 +2,9 @@
  * 출퇴근 기록 시스템 (구글 시트 + Apps Script)
  *
  * 탭 구성 (setup 실행 시 자동 생성)
- *  - 직원 : 이름 | PIN(4자리) | 시급(원) | 사용(체크)
+ *  - 직원 : 이름 | PIN(4자리) | 시급(원) | 사용(체크) | 연차(일, 1년) | 생일(MM-DD) 
+ *  - 근무표 : 이름 | 요일(월수금·평일·매일) 또는 날짜 | 시작 | 끝 | 메모  ← 파트타임 등 (적힌 사람은 이 일정 기준으로 미출근 알림)
+ *  - 공지 : 내용 | 시작일(선택) | 종료일(선택)  ← 출퇴근 단말기 화면에 표시
  *  - 기록 : 시각 | 이름 | 구분(출근/퇴근/휴가) | 단말기 | 비고   ← 관리자가 직접 고쳐도 됩니다
  *          (비고가 '외근'인 출근은 외근으로 표시, 구분 '휴가'는 그날 휴가)
  *  - 설정 : 정규 출퇴근 시각, 점심, 가산율 등
@@ -38,7 +40,7 @@ function doGet(e) {
     if (p.action === 'punch') return json_(punch_(p));
     if (p.action === 'me') return json_(me_(p));
     if (p.action === 'admin') return json_(admin_(p));
-    return json_(init_());
+    return json_(init_(p));
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
   }
@@ -89,9 +91,94 @@ function staff_() {
   const sh = sheet_('직원');
   const n = sh.getLastRow();
   if (n < 2) return [];
-  return sh.getRange(2, 1, n - 1, 4).getValues()
+  if (!String(sh.getRange(1, 5).getValue()).trim()) { // 예전 시트에 새 칸 머리글 추가
+    sh.getRange(1, 5, 1, 2).setValues([['연차(일)', '생일(MM-DD)']]).setFontWeight('bold').setBackground('#eef2f7');
+    sh.getRange('F2:F100').setNumberFormat('@');
+  }
+  return sh.getRange(2, 1, n - 1, 6).getValues()
     .filter(r => String(r[0]).trim() && r[3] !== false)
-    .map(r => ({ name: String(r[0]).trim(), pin: pin_(r[1]), wage: +r[2] || 0 }));
+    .map(r => ({ name: String(r[0]).trim(), pin: pin_(r[1]), wage: +r[2] || 0, leave: r[4] === '' ? null : +r[4] || 0, bday: md_(r[5]) }));
+}
+
+// 생일 칸 → 'MM-dd' (시트가 날짜로 바꾼 값, '3/15', '03-15', '1990-03-15' 모두)
+function md_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, TZ, 'MM-dd');
+  const m = String(v || '').match(/(\d{1,2})\s*[-./월]\s*(\d{1,2})\s*일?\s*$/);
+  return m ? ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2) : '';
+}
+
+// 올해 쓴 연차 (휴가 1, 반차 0.5) — 5분 캐시
+function leaveUsed_(year) {
+  const cache = CacheService.getScriptCache(), ck = 'leave_' + year, hit = cache.get(ck);
+  if (hit) return JSON.parse(hit);
+  const sh = sheet_('기록'), n = sh.getLastRow(), used = {};
+  if (n >= 2) sh.getRange(2, 1, n - 1, 5).getValues().forEach(r => {
+    if (!(r[0] instanceof Date) || String(r[2]).trim() !== '휴가' || Utilities.formatDate(r[0], TZ, 'yyyy') !== String(year)) return;
+    const nm = String(r[1]).trim();
+    used[nm] = (used[nm] || 0) + (String(r[4]).trim() === '반차' ? 0.5 : 1);
+  });
+  cache.put(ck, JSON.stringify(used), 300);
+  return used;
+}
+
+// 오늘 근무표 (이름 → {start, end, memo, off}) — 근무표 탭에 한 줄이라도 있는 사람만
+function schedules_(today) {
+  const sh = book_().getSheetByName('근무표');
+  const out = { has: {}, today: {} };
+  if (!sh || sh.getLastRow() < 2) return out;
+  const ymd = day_(today), wd = '일월화수목금토'.charAt(+Utilities.formatDate(today, TZ, 'u') % 7);
+  const t = v => v instanceof Date ? Utilities.formatDate(v, TZ, 'HH:mm') : String(v || '').trim();
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().filter(r => String(r[0]).trim());
+  const dated = {}, weekly = {};
+  rows.forEach(r => {
+    const nm = String(r[0]).trim(); out.has[nm] = true;
+    const when = r[1] instanceof Date ? day_(r[1]) : String(r[1] || '').trim();
+    const item = { start: t(r[2]), end: t(r[3]), memo: String(r[4] || '').trim() };
+    item.off = /쉼|휴무|없음/.test(item.start);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(when)) { if (when === ymd) dated[nm] = item; return; }
+    const days = when === '매일' ? '일월화수목금토' : when === '평일' ? '월화수목금' : when === '주말' ? '토일' : when;
+    if (days.indexOf(wd) >= 0) weekly[nm] = item;
+  });
+  Object.keys(out.has).forEach(nm => { const x = dated[nm] || weekly[nm]; if (x && !x.off) out.today[nm] = x; });
+  return out;
+}
+
+// 단말기 연결 기록 (5분에 한 번만 저장)
+function heartbeat_(device) {
+  device = String(device || '').trim().slice(0, 30);
+  if (!device) return;
+  const cache = CacheService.getScriptCache();
+  if (cache.get('hbw_' + device)) return;
+  cache.put('hbw_' + device, '1', 280);
+  const props = PropertiesService.getScriptProperties();
+  const hb = JSON.parse(props.getProperty('HB') || '{}');
+  hb[device] = new Date().toISOString();
+  props.setProperty('HB', JSON.stringify(hb));
+}
+function devices_() {
+  const hb = JSON.parse(PropertiesService.getScriptProperties().getProperty('HB') || '{}'), now = Date.now();
+  return Object.keys(hb).map(k => ({ name: k, last: hb[k], min: Math.round((now - new Date(hb[k]).getTime()) / 60000) }))
+    .filter(d => d.min < 3 * 1440); // 3일 넘게 안 보인 단말기는 치움
+}
+
+function notices_(today) {
+  const sh = book_().getSheetByName('공지');
+  if (!sh || sh.getLastRow() < 2) return [];
+  const ymd = day_(today), d = v => v instanceof Date ? day_(v) : String(v || '').trim();
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues()
+    .filter(r => String(r[0]).trim() && (!d(r[1]) || d(r[1]) <= ymd) && (!d(r[2]) || d(r[2]) >= ymd))
+    .map(r => String(r[0]).trim().slice(0, 120)).slice(0, 5);
+}
+
+// 최근 7일(오늘 제외) 퇴근 누락: 그날 마지막 기록이 출근
+function missingOuts_(recs, today) {
+  const t0 = day_(today), from = day_(new Date(today.getTime() - 7 * 86400000)), g = {};
+  recs.forEach(r => { const d = day_(r.t); if (d >= t0 || d < from || r.type === '휴가') return; const k = r.name + '|' + d; (g[k] = g[k] || []).push(r); });
+  return Object.keys(g).map(k => {
+    const list = g[k], last = list[list.length - 1];
+    if (last.type !== '출근') return null;
+    return { name: last.name, date: day_(last.t), wd: '일월화수목금토'.charAt(+Utilities.formatDate(last.t, TZ, 'u') % 7), in: clock_(last.t) };
+  }).filter(Boolean).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 10);
 }
 
 function pin_(v) { const s = String(v == null ? '' : v).trim(); return s && /^\d+$/.test(s) ? s.padStart(4, '0') : s; }
@@ -108,11 +195,11 @@ function recent_(limit) {
     .map(x => ({ t: x.r[0], name: String(x.r[1]).trim(), type: String(x.r[2]).trim(), note: String(x.r[4] || '').trim(), row: x.row }));
 }
 
-// 오늘 기록 → 상태: in(근무) | field(외근) | out(퇴근) | vac(휴가) | none
+// 오늘 기록 → 상태: in(근무) | field(외근) | out(퇴근) | vac(휴가) | half(반차) | none
 function stateOf_(mine) {
   const last = mine[mine.length - 1];
   if (!last) return 'none';
-  if (last.type === '휴가') return 'vac';
+  if (last.type === '휴가') return last.note === '반차' ? 'half' : 'vac';
   if (last.type === '출근') return last.note === '외근' ? 'field' : 'in';
   return 'out';
 }
@@ -121,30 +208,52 @@ function day_(d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); }
 function clock_(d) { return Utilities.formatDate(d, TZ, 'HH:mm'); }
 
 /* ---------- 단말기 API ---------- */
-function init_() {
-  const today = day_(new Date());
-  const recs = recent_(800).filter(r => day_(r.t) === today);
+function init_(p) {
+  p = p || {};
+  heartbeat_(p.device);
+  const now = new Date(), today = day_(now);
+  const all = recent_(1500);
+  const recs = all.filter(r => day_(r.t) === today);
   const st = settings_();
-  return {
+  const kind = kindOf_(now, st);
+  const sched = schedules_(now);
+  const staff = staff_();
+  const out = {
     ok: true,
     company: st.company,
     workStart: st.start, workEnd: st.end,
-    now: new Date().toISOString(),
-    staff: staff_().map(s => {
+    dayKind: kind,
+    now: now.toISOString(),
+    notices: notices_(now),
+    staff: staff.map(s => {
       const mine = recs.filter(r => r.name === s.name);
       const last = mine[mine.length - 1];
       const firstIn = mine.filter(r => r.type === '출근')[0];
       const state = stateOf_(mine);
+      const sc = sched.today[s.name];
+      // 오늘 출근 예정 시각: 근무표가 있는 사람은 근무표대로, 아니면 정규 출근 (일요일·휴일은 없음)
+      const exp = sc ? sc.start : sched.has[s.name] ? '' : kind === 'holiday' ? '' : hhmm_(st.start);
       return {
         name: s.name,
-        state: state === 'field' ? 'in' : state, // 단말기 화면용 (외근도 근무 중)
+        state: state === 'field' ? 'in' : state === 'half' ? 'vac' : state, // 단말기 화면용
         detail: state,
         since: last ? clock_(last.t) : '',
-        firstIn: firstIn ? clock_(firstIn.t) : ''
+        firstIn: firstIn ? clock_(firstIn.t) : '',
+        exp: exp, sched: sc ? sc.start + '~' + sc.end + (sc.memo ? ' ' + sc.memo : '') : '',
+        bday: s.bday
       };
     })
   };
+  if (p.full) { // 대시보드용 추가 정보
+    const used = leaveUsed_(now.getFullYear());
+    out.staff.forEach((x, i) => { const s = staff[i]; if (s.leave != null) x.leave = { total: s.leave, used: used[s.name] || 0 }; });
+    out.missing = missingOuts_(all, now);
+    out.devices = devices_();
+    out.workEndStr = hhmm_(st.end);
+  }
+  return out;
 }
+function hhmm_(m) { return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2); }
 
 function punch_(p) {
   const name = String(p.name || '').trim();
@@ -207,21 +316,35 @@ function admin_(p) {
     if (op === 'undo') {
       if (!last) return { ok: false, error: '오늘 지울 기록이 없어요' };
       sh.deleteRow(last.row);
+      if (last.type === '휴가') CacheService.getScriptCache().remove('leave_' + now.getFullYear());
       return { ok: true, name: name, undone: last.type + ' ' + clock_(last.t) };
     }
-    const map = { in: ['출근', '대시보드'], out: ['퇴근', '대시보드'], field: ['출근', '외근'], vac: ['휴가', '대시보드'] };
+    if (op === 'fixout') { // 지난 날 퇴근 누락 고치기: date=yyyy-MM-dd, time=HH:mm
+      const date = String(p.date || ''), tm = String(p.time || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{1,2}:\d{2}$/.test(tm)) return { ok: false, error: '날짜·시각 형식 오류' };
+      const dayRecs = recent_(1500).filter(r => r.name === name && day_(r.t) === date);
+      const lastD = dayRecs[dayRecs.length - 1];
+      if (!lastD || lastD.type !== '출근') return { ok: false, error: '그날은 퇴근 누락이 아니에요' };
+      const when = Utilities.parseDate(date + ' ' + tm, TZ, 'yyyy-MM-dd H:mm');
+      if (when <= lastD.t) return { ok: false, error: '퇴근 시각이 출근(' + clock_(lastD.t) + ')보다 늦어야 해요' };
+      if (when > now) return { ok: false, error: '아직 오지 않은 시각이에요' };
+      sh.appendRow([when, name, '퇴근', '대시보드', '사후 입력']);
+      return { ok: true, name: name, type: '퇴근', time: date.slice(5).replace('-', '/') + ' ' + tm };
+    }
+    const map = { in: ['출근', '대시보드'], out: ['퇴근', '대시보드'], field: ['출근', '외근'], vac: ['휴가', '대시보드'], half: ['휴가', '반차'] };
     const m = map[op];
     if (!m) return { ok: false, error: '알 수 없는 동작' };
     if (op === 'out' && (!last || last.type !== '출근')) return { ok: false, error: '출근 기록이 없어서 퇴근 처리할 수 없어요' };
     if ((op === 'in' || op === 'field') && last && last.type === '출근' && (last.note === '외근') === (op === 'field')) return { ok: false, error: '이미 ' + (op === 'field' ? '외근' : '근무') + ' 중이에요' };
-    if (op === 'vac' && mine.some(r => r.type === '휴가')) return { ok: false, error: '이미 휴가로 처리돼 있어요' };
+    if ((op === 'vac' || op === 'half') && mine.some(r => r.type === '휴가')) return { ok: false, error: '이미 휴가·반차로 처리돼 있어요' };
+    if (op === 'vac' || op === 'half') CacheService.getScriptCache().remove('leave_' + now.getFullYear());
     // 근무 중에 외근↔출근 전환은 퇴근 없이 바로 바꾸면 근무시간이 끊기므로, 기존 출근 행의 비고만 바꿈
     if ((op === 'in' || op === 'field') && last && last.type === '출근') {
       sh.getRange(last.row, 5).setValue(op === 'field' ? '외근' : '대시보드');
       return { ok: true, name: name, type: op === 'field' ? '외근' : '출근', time: clock_(last.t) };
     }
     sh.appendRow([now, name, m[0], '대시보드', m[1]]);
-    return { ok: true, name: name, type: op === 'field' ? '외근' : m[0], time: clock_(now) };
+    return { ok: true, name: name, type: op === 'field' ? '외근' : op === 'half' ? '반차' : m[0], time: clock_(now) };
   } finally {
     lock.releaseLock();
   }
@@ -332,8 +455,9 @@ function buildReport_(month) {
     let open = null, work = 0, ot = 0, night = 0;
     const notes = [];
     const vac = list.some(r => r.type === '휴가');
+    const half = vac && !list.some(r => r.type === '휴가' && r.note !== '반차');
     list.forEach(r => {
-      if (r.note && r.note !== '대시보드') notes.push(r.note);
+      if (r.note && ['대시보드', '반차', '사후 입력'].indexOf(r.note) < 0) notes.push(r.note);
       if (r.type === '출근') { if (open) notes.push('퇴근 누락(' + clock_(open.t) + ')'); open = r; }
       else if (r.type === '퇴근') {
         if (!open) { notes.push('출근 누락(' + clock_(r.t) + ')'); return; }
@@ -352,7 +476,7 @@ function buildReport_(month) {
       date: day_(d), wd: '일월화수목금토'.charAt(+Utilities.formatDate(d, TZ, 'u') % 7), name: name,
       in: ins.length ? clock_(ins[0].t) : '', out: outs.length ? clock_(outs[outs.length - 1].t) : '',
       work: work, ot: ot, night: night, hol: hol8 + holOver, pay: pay, late: !holiday && ins.length && minOfDay_(ins[0].t) > st.start,
-      note: ((vac ? '휴가 ' : '') + (holiday ? '휴일 ' : '') + notes.join(', ')).trim(), vac: vac
+      note: ((vac ? (half ? '반차 ' : '휴가 ') : '') + (holiday ? '휴일 ' : '') + notes.join(', ')).trim(), vac: vac, half: half
     });
   });
 
@@ -362,7 +486,8 @@ function buildReport_(month) {
   });
   detail.forEach(x => {
     const s = sum[x.name];
-    if (x.vac && !x.work) { s.vac = (s.vac || 0) + 1; return; }
+    if (x.vac) s.vac += x.half ? 0.5 : 1;
+    if (x.vac && !x.work) return;
     s.days++; s.work += x.work; s.ot += x.ot; s.night += x.night; s.hol += x.hol; s.pay += x.pay;
     if (x.late) s.late++;
     if (/누락/.test(x.note)) s.miss++;
@@ -489,7 +614,10 @@ function sendSummaryMail_(month, partial) {
   const td = 'padding:6px 8px;border-bottom:1px solid #e5e7eb;text-align:right;white-space:nowrap';
   const th = td.replace('text-align:right', 'text-align:right;background:#f3f4f6;font-weight:600');
   const rows = rep.summary;
-  const head = ['이름', '근무일', '총 근무', '연장', '야간', '휴일', '휴가', '지각', '누락', '추가수당'];
+  const lv = {}; staff_().forEach(x => { if (x.leave != null) lv[x.name] = x.leave; });
+  const hasLv = Object.keys(lv).length > 0, usedY = hasLv ? leaveUsed_(+y) : {};
+  const lvTxt = nm => lv[nm] == null ? '–' : (usedY[nm] || 0) + ' / ' + lv[nm] + '일 (남음 ' + (lv[nm] - (usedY[nm] || 0)) + ')';
+  const head = ['이름', '근무일', '총 근무', '연장', '야간', '휴일', '휴가', '지각', '누락', '추가수당'].concat(hasLv ? ['연차 (올해 사용/전체)'] : []);
   let html = '<div style="font-family:sans-serif;color:#111;font-size:14px">' +
     '<h2 style="margin:0 0 4px">' + esc_(title) + '</h2>' +
     '<div style="color:#666;margin-bottom:14px">합계: 근무 ' + hr(sum_(rep.summary, 'work')) + ' · 연장 ' + hr(sum_(rep.summary, 'ot')) +
@@ -497,7 +625,7 @@ function sendSummaryMail_(month, partial) {
     '<table style="border-collapse:collapse;font-size:13px"><tr>' + head.map((h, i) => '<th style="' + (i ? th : th.replace('text-align:right', 'text-align:left')) + '">' + h + '</th>').join('') + '</tr>' +
     rows.map(x => '<tr><td style="' + td.replace('text-align:right', 'text-align:left') + '"><b>' + esc_(x.name) + '</b></td>' +
       [x.days + '일', hr(x.work), hr(x.ot), hr(x.night), hr(x.hol), x.vac ? x.vac + '일' : '–', x.late ? x.late + '회' : '–',
-       x.miss ? '<span style="color:#c2410c;font-weight:600">' + x.miss + '건</span>' : '–', won(x.pay)].map(v => '<td style="' + td + '">' + v + '</td>').join('') + '</tr>').join('') +
+       x.miss ? '<span style="color:#c2410c;font-weight:600">' + x.miss + '건</span>' : '–', won(x.pay)].concat(hasLv ? [lvTxt(x.name)] : []).map(v => '<td style="' + td + '">' + v + '</td>').join('') + '</tr>').join('') +
     '</table>';
   const miss = rep.detail.filter(x => /누락/.test(x.note));
   if (miss.length) {
@@ -540,6 +668,7 @@ function setup() {
     sh.setColumnWidth(1, 200); sh.setColumnWidth(3, 360);
   });
   mk_(ss, '휴일', ['날짜', '이름'], sh => { sh.getRange('A2:A').setNumberFormat('yyyy-mm-dd'); });
+  extraTabs_(ss);
   const setSh = ss.getSheetByName('설정');
   addMissingSettings_(setSh);
   // 집계 체크박스 두 줄 (설정 탭 맨 아래)
@@ -562,6 +691,25 @@ function setup() {
 
   importHolidays();
   Logger.log('준비 완료! 시트 주소: ' + ss.getUrl());
+}
+
+// 근무표·공지 탭 (없으면 만듦). 기존 시트는 편집기에서 setupExtras 한 번 실행
+function extraTabs_(ss) {
+  mk_(ss, '근무표', ['이름', '요일 또는 날짜', '시작', '끝', '메모'], sh => {
+    sh.getRange('C2:D200').setNumberFormat('@');
+    sh.getRange(2, 1, 2, 5).setValues([['파트타임(예시)', '월수금', '10:00', '15:00', '이 줄은 지워도 돼요'], ['파트타임(예시)', '2026-12-24', '쉼', '', '날짜 줄이 요일 줄보다 우선']]);
+    sh.setColumnWidth(2, 140); sh.setColumnWidth(5, 220);
+  });
+  mk_(ss, '공지', ['내용', '시작일(선택)', '종료일(선택)'], sh => {
+    sh.getRange('B2:C100').setNumberFormat('yyyy-mm-dd');
+    sh.setColumnWidth(1, 360);
+  });
+}
+function setupExtras() {
+  extraTabs_(book_());
+  staff_(); // 직원 탭 새 칸 머리글
+  addMissingSettings_(sheet_('설정'));
+  Logger.log('근무표·공지 탭과 직원 탭 연차·생일 칸을 준비했어요');
 }
 
 // 예전 버전으로 만든 설정 탭에 새 항목을 추가

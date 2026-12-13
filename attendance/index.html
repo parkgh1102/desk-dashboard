@@ -16,6 +16,10 @@ header{background:var(--panel);border-radius:1.2rem;padding:1.2rem 1.4rem;text-a
 #date{color:var(--muted);font-size:1.15rem}
 #status{font-size:.85rem;color:var(--dim);margin-top:.4rem;min-height:1.1rem}
 #status.err{color:var(--warn)}
+#notice{display:none;margin:0 0 .8rem;padding:.8rem 1rem;border-radius:14px;background:rgba(245,185,74,.14);border:1px solid rgba(245,185,74,.35);font-size:1.05rem;font-weight:600;line-height:1.45}
+#notice.on{display:block}
+#notice div+div{margin-top:.3rem}
+.p .bd{margin-left:.3rem}
 .guide{text-align:center;color:var(--muted);font-size:1.1rem;flex:none}
 #staff{flex:1;overflow-y:auto;display:grid;grid-template-columns:1fr 1fr;gap:.8rem;align-content:start;padding-bottom:.5rem}
 .p{background:var(--panel);border:2px solid var(--line);border-radius:1.1rem;padding:1.1rem 1rem;min-height:6.4rem;display:flex;flex-direction:column;justify-content:center;gap:.45rem;cursor:pointer;transition:transform .08s}
@@ -72,6 +76,7 @@ header{background:var(--panel);border-radius:1.2rem;padding:1.2rem 1.4rem;text-a
     <div id="status"></div>
   </header>
   <div class="guide">이름을 누르고 PIN을 입력하세요</div>
+  <div id="notice"></div>
   <div id="staff"></div>
 </div>
 
@@ -149,9 +154,14 @@ var staff = [], lastOk = null;
 function status(msg, err){ var el = $('#status'); el.textContent = msg || ''; el.className = err ? 'err' : ''; }
 function load(){
   if (!cfg.scriptUrl || !cfg.key) { render(); status('설정이 필요해요 · 시계를 3초간 누르세요', true); return Promise.resolve(); }
-  return api({ action:'init' }).then(function(j){
+  return api({ action:'init', device:cfg.device || '' }).then(function(j){
     if (!j.ok) throw new Error(j.error || '오류');
     staff = j.staff || [];
+    var nb = $('#notice'), ns = j.notices || [];
+    nb.innerHTML = ns.map(function(t){ return '<div>📢 ' + esc(t) + '</div>'; }).join('');
+    nb.className = ns.length ? 'on' : '';
+    var today = new Date(), md = ('0' + (today.getMonth() + 1)).slice(-2) + '-' + ('0' + today.getDate()).slice(-2);
+    staff.forEach(function(s){ s.bdToday = s.bday === md; });
     $('#company').textContent = j.company || '';
     lastOk = new Date(); status((cfg.device ? cfg.device + ' · ' : '') + '연결됨');
     render();
@@ -164,8 +174,9 @@ function render(){
     return;
   }
   box.innerHTML = staff.map(function(s, i){
-    var st = s.detail === 'field' ? '외근 · ' + s.since : s.state === 'in' ? '근무 중 · ' + s.since + ' 출근' : s.state === 'out' ? '퇴근 · ' + s.since : s.state === 'vac' ? '휴가' : '미출근';
-    return '<div class="p ' + s.state + '" data-i="' + i + '"><div class="nm">' + esc(s.name) + '</div><div class="st"><i></i>' + esc(st) + '</div></div>';
+    var st = s.detail === 'field' ? '외근 · ' + s.since : s.state === 'in' ? '근무 중 · ' + s.since + ' 출근' : s.state === 'out' ? '퇴근 · ' + s.since :
+      s.detail === 'half' ? '반차' : s.state === 'vac' ? '휴가' : s.sched ? '오늘 ' + s.sched : '미출근';
+    return '<div class="p ' + s.state + '" data-i="' + i + '"><div class="nm">' + esc(s.name) + (s.bdToday ? '<span class="bd">🎂</span>' : '') + '</div><div class="st"><i></i>' + esc(st) + '</div></div>';
   }).join('');
 }
 $('#staff').addEventListener('click', function(ev){

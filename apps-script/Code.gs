@@ -39,12 +39,17 @@ const PARCEL_KEY = '';
 const PARCEL_EVERY_MIN = 120;
 const PARCEL_DAILY_MAX = 9;
 
+// (선택) 주유소 최저가: 오피넷 무료 API 키 (www.opinet.co.kr → 유가정보 API 신청)
+const OPINET_KEY = '';
+// (선택) 사진 액자: 구글 드라이브에서 이 이름의 폴더에 넣은 사진을 보여줌 (없으면 처음 요청 때 만들어짐)
+const PHOTO_FOLDER = '대시보드 사진';
+
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if ((p.code || p.error) && p.state) return kakaoCallback_(p); // 카카오 로그인 후 돌아오는 주소 (state로 검증)
   if (p.key !== KEY) return json_({ ok: false, error: 'unauthorized' });
   try {
-    if (p.action === 'kakao') return kakaoLoginPage_();
+    if (p.action === 'kakao') return kakaoLoginPage_(p);
     if (p.action === 'transit') return json_(transit_(p));
     if (p.action === 'news') return json_(news_(p));
     if (p.action === 'todo') return json_(todoOp_(p));
@@ -55,6 +60,9 @@ function doGet(e) {
     if (p.action === 'office') return json_(p.op ? officeOp_(p) : office_());
     if (p.action === 'month') return json_(month_(p));
     if (p.action === 'route') return json_(route_(p));
+    if (p.action === 'call') return json_(call_(p));
+    if (p.action === 'photo') return json_(photo_(p));
+    if (p.action === 'oil') return json_(oil_(p));
     return json_(calendar_());
   } catch (err) {
     return json_({ ok: false, error: String(err) });
@@ -158,11 +166,13 @@ function office_() {
   if (!ATT_URL || !ATT_KEY) return { ok: false, error: 'not-configured' };
   const cache = CacheService.getScriptCache(), hit = cache.get('office');
   if (hit) return JSON.parse(hit);
-  const res = UrlFetchApp.fetch(ATT_URL + '?key=' + encodeURIComponent(ATT_KEY), { muteHttpExceptions: true, followRedirects: true });
+  const res = UrlFetchApp.fetch(ATT_URL + '?key=' + encodeURIComponent(ATT_KEY) + '&full=1', { muteHttpExceptions: true, followRedirects: true });
   let j;
   try { j = JSON.parse(res.getContentText()); } catch (_) { return { ok: false, error: '출퇴근 시스템 응답 오류' }; }
   if (!j.ok) return { ok: false, error: j.error || '출퇴근 시스템 오류' };
-  const out = { ok: true, company: j.company || '', staff: (j.staff || []).map(s => ({ name: s.name, state: s.detail || s.state, since: s.since, firstIn: s.firstIn })) };
+  const out = { ok: true, company: j.company || '', dayKind: j.dayKind || '', workEnd: j.workEndStr || '',
+    missing: j.missing || [], devices: j.devices || [],
+    staff: (j.staff || []).map(s => ({ name: s.name, state: s.detail || s.state, since: s.since, firstIn: s.firstIn, exp: s.exp || '', sched: s.sched || '', bday: s.bday || '', leave: s.leave || null })) };
   cache.put('office', JSON.stringify(out), 60);
   return out;
 }
@@ -170,8 +180,9 @@ function office_() {
 // 사무실 카드에서 출근·퇴근·외근·휴가·취소 대신 처리 (출퇴근 시스템 action=admin)
 function officeOp_(p) {
   if (!ATT_URL || !ATT_KEY) return { ok: false, error: 'not-configured' };
-  if (['in', 'out', 'field', 'vac', 'undo'].indexOf(p.op) < 0) return { ok: false, error: '알 수 없는 동작' };
-  const url = ATT_URL + '?key=' + encodeURIComponent(ATT_KEY) + '&action=admin&op=' + p.op + '&name=' + encodeURIComponent(String(p.name || ''));
+  if (['in', 'out', 'field', 'vac', 'half', 'undo', 'fixout'].indexOf(p.op) < 0) return { ok: false, error: '알 수 없는 동작' };
+  const url = ATT_URL + '?key=' + encodeURIComponent(ATT_KEY) + '&action=admin&op=' + p.op + '&name=' + encodeURIComponent(String(p.name || '')) +
+    (p.op === 'fixout' ? '&date=' + encodeURIComponent(String(p.date || '')) + '&time=' + encodeURIComponent(String(p.time || '')) : '');
   let r;
   try { r = JSON.parse(UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true }).getContentText()); }
   catch (_) { return { ok: false, error: '출퇴근 시스템 응답 오류 (출퇴근 스크립트 재배포 필요할 수 있어요)' }; }
@@ -181,6 +192,117 @@ function officeOp_(p) {
   o.result = r;
   if (!r.ok) { o.ok = false; o.error = r.error || '처리 실패'; }
   return o;
+}
+
+/* ---------- 방문자 호출 벨: 카카오톡 '나에게 보내기' (안 되면 메일) ---------- */
+function call_(p) {
+  const cache = CacheService.getScriptCache();
+  if (cache.get('call_cool')) return { ok: true, cool: true };
+  cache.put('call_cool', '1', 60); // 1분에 한 번
+  const tz = Session.getScriptTimeZone();
+  const st = String(p.status || '').slice(0, 40);
+  const text = '🔔 자리에 방문자가 왔어요 (' + Utilities.formatDate(new Date(), tz, 'HH:mm') + ')' + (st ? '\n지금 표시: ' + st : '');
+  let via = '', err = '';
+  if (kakaoReady_()) {
+    try {
+      kakaoApi_('post', '/v2/api/talk/memo/default/send', { template_object: JSON.stringify({
+        object_type: 'text', text: text, button_title: '대시보드 열기',
+        link: { web_url: 'https://parkgh1102.github.io/desk-dashboard/', mobile_web_url: 'https://parkgh1102.github.io/desk-dashboard/' } }) });
+      via = 'kakao';
+    } catch (e) { err = String(e.message || e); }
+  }
+  if (!via) {
+    try { MailApp.sendEmail(Session.getEffectiveUser().getEmail(), '🔔 방문자 호출', text); via = 'mail'; }
+    catch (e) { cache.remove('call_cool'); return { ok: false, error: '알림을 보내지 못했어요 (' + (err || String(e.message || e)) + ')' }; }
+  }
+  return { ok: true, via: via, kakaoError: err ? err.slice(0, 120) : '' };
+}
+
+/* ---------- 사진 액자: 드라이브 폴더 사진을 1024px로 줄여 보냄 ---------- */
+function photoIds_() {
+  const cache = CacheService.getScriptCache(), hit = cache.get('photo_ids');
+  if (hit) return JSON.parse(hit);
+  const it = DriveApp.getFoldersByName(PHOTO_FOLDER);
+  if (!it.hasNext()) { DriveApp.createFolder(PHOTO_FOLDER); return { created: true, ids: [] }; }
+  const folder = it.next(), ids = [], files = folder.getFiles();
+  while (files.hasNext() && ids.length < 300) { const f = files.next(); if (/^image\//.test(f.getMimeType())) ids.push(f.getId()); }
+  const out = { ids: ids };
+  cache.put('photo_ids', JSON.stringify(out), 1800);
+  return out;
+}
+function photo_(p) {
+  const list = photoIds_();
+  if (list.created) return { ok: false, error: '구글 드라이브에 "' + PHOTO_FOLDER + '" 폴더를 만들었어요. 사진을 넣어 주세요' };
+  if (!list.ids.length) return { ok: false, error: '"' + PHOTO_FOLDER + '" 폴더에 사진이 없어요' };
+  const i = Math.abs(parseInt(p.i, 10) || 0) % list.ids.length, id = list.ids[i];
+  const tok = ScriptApp.getOAuthToken();
+  const meta = JSON.parse(UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id + '?fields=name,thumbnailLink,createdTime,imageMediaMetadata(time)',
+    { headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true }).getContentText());
+  let blob = null;
+  if (meta.thumbnailLink) {
+    const r = UrlFetchApp.fetch(meta.thumbnailLink.replace(/=s\d+$/, '=s1024'), { headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true });
+    if (r.getResponseCode() === 200) blob = r.getBlob();
+  }
+  if (!blob) { const f = DriveApp.getFileById(id); if (f.getSize() < 1500000) blob = f.getBlob(); }
+  if (!blob) return { ok: false, n: list.ids.length, i: i, error: '사진을 줄이지 못했어요 (건너뜀)' };
+  const taken = meta.imageMediaMetadata && meta.imageMediaMetadata.time; // '2024:05:03 12:00:00'
+  return { ok: true, n: list.ids.length, i: i, name: meta.name || '', date: taken ? taken.slice(0, 10).replace(/:/g, '.') : String(meta.createdTime || '').slice(0, 10).replace(/-/g, '.'),
+    img: 'data:' + (blob.getContentType() || 'image/jpeg') + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
+}
+
+/* ---------- 주유소 최저가 (오피넷) ---------- */
+const OIL_BRAND = { SKE: 'SK', GSC: 'GS', HDO: 'HD현대', SOL: 'S-OIL', RTE: '알뜰', RTX: '알뜰(고속)', NHO: '농협', ETC: '자가', E1G: 'E1', SKG: 'SK가스' };
+function opinet_(path, q) {
+  const res = UrlFetchApp.fetch('http://www.opinet.co.kr/api/' + path + '?code=' + encodeURIComponent(OPINET_KEY) + '&out=json' + (q || ''), { muteHttpExceptions: true });
+  const t = res.getContentText();
+  let j; try { j = JSON.parse(t); } catch (_) { throw new Error('오피넷 응답 오류 (키 확인)'); }
+  return (j.RESULT && j.RESULT.OIL) || [];
+}
+// '서울 강남구', '수원', '경기 성남' → 시군구 코드 (30일 캐시)
+function oilArea_(q) {
+  const cache = CacheService.getScriptCache(), ck = 'oilarea_' + Utilities.base64EncodeWebSafe(Utilities.newBlob(q).getBytes());
+  const hit = cache.get(ck); if (hit) return JSON.parse(hit);
+  const words = q.replace(/(특별시|광역시|특별자치시|특별자치도|도)\b/g, '').split(/\s+/).filter(Boolean);
+  const sidos = opinet_('areaCode.do');
+  const short = n => String(n).replace(/(특별시|광역시|특별자치시|특별자치도|도)$/, '');
+  let cand = sidos.filter(s => words.some(w => short(s.AREA_NM).indexOf(w) === 0 || w.indexOf(short(s.AREA_NM)) === 0));
+  const rest = words.filter(w => !cand.some(s => short(s.AREA_NM).indexOf(w) === 0 || w.indexOf(short(s.AREA_NM)) === 0));
+  if (!cand.length) cand = sidos;
+  let found = null;
+  if (!rest.length && cand.length === 1) found = { code: cand[0].AREA_CD, name: cand[0].AREA_NM, sido: cand[0].AREA_CD };
+  for (let i = 0; !found && i < cand.length; i++) {
+    const sg = opinet_('areaCode.do', '&area=' + cand[i].AREA_CD);
+    const hitSg = sg.filter(x => rest.some(w => String(x.AREA_NM).indexOf(w.replace(/(시|군|구)$/, '')) === 0))[0];
+    if (hitSg) found = { code: hitSg.AREA_CD, name: short(cand[i].AREA_NM) + ' ' + hitSg.AREA_NM, sido: cand[i].AREA_CD };
+  }
+  if (!found) return null;
+  cache.put(ck, JSON.stringify(found), 21600);
+  return found;
+}
+function oil_(p) {
+  if (!OPINET_KEY) return { ok: false, error: 'not-configured' };
+  const q = String(p.area || '').trim(), prod = /^(B027|D047|B034|K015)$/.test(p.prod) ? p.prod : 'B027';
+  if (!q) return { ok: false, error: '설정에서 지역을 입력하세요 (예: 서울 강남구)' };
+  const cache = CacheService.getScriptCache(), ck = 'oil_' + prod + '_' + Utilities.base64EncodeWebSafe(Utilities.newBlob(q).getBytes());
+  const hit = cache.get(ck); if (hit) return JSON.parse(hit);
+  const area = oilArea_(q);
+  if (!area) return { ok: false, error: '"' + q + '" 지역을 찾지 못했어요 (예: 서울 강남구, 경기 수원시)' };
+  const list = opinet_('lowTop10.do', '&prodcd=' + prod + '&area=' + area.code + '&cnt=5').map(x => ({
+    name: x.OS_NM, price: +x.PRICE, brand: OIL_BRAND[x.POLL_DIV_CD] || x.POLL_DIV_CD || '', addr: String(x.NEW_ADR || x.VAN_ADR || '').replace(/^\S+\s/, '') }));
+  let avg = null;
+  try { const a = opinet_('avgSidoPrice.do', '&sido=' + area.sido + '&prodcd=' + prod)[0]; if (a) avg = { name: a.SIDONM, price: +a.PRICE, diff: +a.DIFF }; } catch (_) {}
+  const out = { ok: true, area: area.name, prod: prod, list: list, avg: avg, at: new Date().toISOString() };
+  cache.put(ck, JSON.stringify(out), 3600);
+  return out;
+}
+
+// 처음 한 번 편집기에서 실행: 사진 폴더 준비 + 메일 권한 허용 + 호출 알림 시험 발송
+function setupExtras() {
+  const ph = photoIds_();
+  Logger.log(ph.created ? '드라이브에 "' + PHOTO_FOLDER + '" 폴더를 만들었어요' : '사진 ' + ph.ids.length + '장 확인');
+  CacheService.getScriptCache().remove('call_cool');
+  const r = call_({ status: '시험 발송' });
+  Logger.log('호출 알림 시험: ' + JSON.stringify(r));
 }
 
 /* ---------- 시트 탭 (메시지 시트 안에 자동 생성) ---------- */
@@ -291,13 +413,13 @@ function kakaoReady_() {
   return !!(KAKAO_REST_KEY && PropertiesService.getScriptProperties().getProperty('KAKAO_TOKEN'));
 }
 
-function kakaoLoginPage_() {
+function kakaoLoginPage_(p) {
   if (!KAKAO_REST_KEY || !KAKAO_REDIRECT) return html_('KAKAO_REST_KEY와 KAKAO_REDIRECT를 먼저 채우고 재배포하세요.');
   const state = Utilities.getUuid();
   CacheService.getScriptCache().put('kstate_' + state, '1', 600);
   const url = 'https://kauth.kakao.com/oauth/authorize?response_type=code&client_id=' + encodeURIComponent(KAKAO_REST_KEY) +
-    '&redirect_uri=' + encodeURIComponent(KAKAO_REDIRECT) + '&scope=talk_calendar,talk_calendar_task&state=' + state;
-  return html_('<p>대시보드에 톡캘린더 일정·할 일을 연결합니다.</p>' +
+    '&redirect_uri=' + encodeURIComponent(KAKAO_REDIRECT) + '&scope=talk_calendar,talk_calendar_task' + (p && p.msg ? ',talk_message' : '') + '&state=' + state;
+  return html_('<p>대시보드에 톡캘린더 일정·할 일' + (p && p.msg ? '과 <b>방문자 호출 알림(나에게 보내기)</b>' : '') + '을 연결합니다.</p>' +
     '<p><a href="' + url + '" target="_top" style="display:inline-block;padding:14px 22px;background:#FEE500;color:#000;border-radius:10px;text-decoration:none;font-weight:bold">카카오 로그인</a></p>' +
     '<p style="color:#888">10분 안에 눌러 주세요.</p>');
 }
