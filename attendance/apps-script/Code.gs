@@ -24,7 +24,7 @@ const DEFAULT_SETTINGS = [
   ['토요일 정규 퇴근', '14:00', '토요일: 이 시각 이후가 연장근무 (비우면 토요일 전체를 휴일근무로 계산)'],
   ['점심 시작', '12:00', '근무시간에서 빠짐'],
   ['점심 끝', '13:00', ''],
-  ['연장 인정 단위(분)', 30, '하루 연장시간을 이 단위로 내림 (예: 30 → 47분은 30분)'],
+  ['연장 인정 단위(분)', 1, '근로기준법상 실제 일한 시간은 분 단위로 모두 인정 (계산은 항상 1분 단위)'],
   ['연장 가산율', 1.5, '연장 1시간 수당 = 시급 × 이 값'],
   ['야간 가산율', 0.5, '22:00~06:00 근무에 추가 (5인 미만 사업장이면 0으로)'],
   ['휴일 가산율(8시간 이내)', 1.5, '주말·휴일 근무'],
@@ -45,6 +45,7 @@ function doGet(e) {
     if (p.action === 'faces') return json_(faces_());
     if (p.action === 'faceDel') return json_(faceDel_(p));
     if (p.action === 'admin') return json_(admin_(p));
+    if (p.action === 'absent') return json_(absentReason_(p));
     return json_(init_(p));
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
@@ -89,7 +90,7 @@ function settings_() {
     satEnd: ('토요일 정규 퇴근' in s) ? (String(s['토요일 정규 퇴근']).trim() ? hm_(s['토요일 정규 퇴근'], 840) : null) : 840,
     lunchS: hm_(s['점심 시작'], 720),
     lunchE: hm_(s['점심 끝'], 780),
-    unit: Math.max(1, num('연장 인정 단위(분)', 30)),
+    unit: 1, // 근로기준법: 연장근로를 30분 단위로 내리면 임금 체불 → 항상 1분 단위
     otRate: num('연장 가산율', 1.5),
     nightRate: num('야간 가산율', 0.5),
     hol8: num('휴일 가산율(8시간 이내)', 1.5),
@@ -114,9 +115,13 @@ function staff_() {
     sh.getRange(1, 5, 1, 2).setValues([['연차(일)', '생일(MM-DD)']]).setFontWeight('bold').setBackground('#eef2f7');
     sh.getRange('F2:F100').setNumberFormat('@');
   }
-  return sh.getRange(2, 1, n - 1, 6).getValues()
+  if (!String(sh.getRange(1, 7).getValue()).trim()) sh.getRange(1, 7).setValue('입사일(연차 자동)').setFontWeight('bold').setBackground('#eef2f7');
+  return sh.getRange(2, 1, n - 1, 7).getValues()
     .filter(r => String(r[0]).trim() && r[3] !== false)
-    .map(r => ({ name: String(r[0]).trim(), pin: pin_(r[1]), wage: +r[2] || 0, leave: r[4] === '' ? null : +r[4] || 0, bday: md_(r[5]) }));
+    .map(r => {
+      const hire = r[6] instanceof Date ? day_(r[6]) : /^\d{4}-\d{1,2}-\d{1,2}$/.test(String(r[6]).trim()) ? String(r[6]).trim() : '';
+      return { name: String(r[0]).trim(), pin: pin_(r[1]), wage: +r[2] || 0, leave: r[4] === '' ? null : +r[4] || 0, bday: md_(r[5]), hire: hire };
+    });
 }
 
 // 생일 칸 → 'MM-dd' (시트가 날짜로 바꾼 값, '3/15', '03-15', '1990-03-15' 모두)
@@ -124,6 +129,34 @@ function md_(v) {
   if (v instanceof Date) return Utilities.formatDate(v, TZ, 'MM-dd');
   const m = String(v || '').match(/(\d{1,2})\s*[-./월]\s*(\d{1,2})\s*일?\s*$/);
   return m ? ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2) : '';
+}
+
+// 근로기준법 제60조 연차: 입사 1년 미만 → 한 달 개근마다 1일(최대 11일), 1년 이상 → 15일 + 2년마다 1일(최대 25일)
+// 반환 { total, from }: from = 이 연차를 세기 시작하는 날 (1년 미만은 입사일, 이후는 최근 입사 기념일)
+function legalLeave_(hire, now) {
+  const h = Utilities.parseDate(hire, TZ, 'yyyy-MM-dd'), y0 = h.getFullYear(), m0 = h.getMonth(), d0 = h.getDate();
+  const ny = +Utilities.formatDate(now, TZ, 'yyyy'), nm = +Utilities.formatDate(now, TZ, 'M') - 1, nd = +Utilities.formatDate(now, TZ, 'd');
+  let months = (ny - y0) * 12 + (nm - m0); if (nd < d0) months--;
+  if (months < 0) return { total: 0, from: hire };
+  const years = Math.floor(months / 12);
+  if (years < 1) return { total: Math.min(11, months), from: hire };
+  const ann = Utilities.formatDate(new Date(y0 + years, m0, d0, 12), TZ, 'yyyy-MM-dd');
+  return { total: Math.min(25, 15 + Math.floor((years - 1) / 2)), from: ann };
+}
+// 사람의 연차 { total, used } — 연차 칸에 숫자가 있으면 그 값(올해 사용), 비우고 입사일만 있으면 법정 계산
+function leaveOf_(s, now) {
+  if (s.leave != null) return { total: s.leave, used: leaveUsed_(now.getFullYear())[s.name] || 0 };
+  if (!s.hire) return null;
+  const L = legalLeave_(s.hire, now);
+  return { total: L.total, used: leaveUsedSince_(s.name, L.from), legal: true, from: L.from };
+}
+function leaveUsedSince_(name, from) {
+  const sh = sheet_('기록'), n = sh.getLastRow(); let used = 0;
+  if (n >= 2) sh.getRange(2, 1, n - 1, 5).getValues().forEach(r => {
+    if (!(r[0] instanceof Date) || String(r[2]).trim() !== '휴가' || String(r[1]).trim() !== name || day_(r[0]) < from) return;
+    used += String(r[4]).trim() === '반차' ? 0.5 : 1;
+  });
+  return used;
 }
 
 // 올해 쓴 연차 (휴가 1, 반차 0.5) — 5분 캐시
@@ -142,12 +175,15 @@ function leaveUsed_(year) {
 
 // 오늘 근무표 (이름 → {start, end, memo, off}) — 근무표 탭에 한 줄이라도 있는 사람만
 function schedules_(today) {
-  const sh = book_().getSheetByName('근무표');
-  const out = { has: {}, today: {} };
-  if (!sh || sh.getLastRow() < 2) return out;
+  const out = { has: {}, today: {}, off: {} };
+  if (schedRows_ === null) {
+    const sh = book_().getSheetByName('근무표');
+    schedRows_ = !sh || sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().filter(r => String(r[0]).trim());
+  }
+  if (!schedRows_.length) return out;
   const ymd = day_(today), wd = '일월화수목금토'.charAt(+Utilities.formatDate(today, TZ, 'u') % 7);
   const t = v => v instanceof Date ? Utilities.formatDate(v, TZ, 'HH:mm') : String(v || '').trim();
-  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().filter(r => String(r[0]).trim());
+  const rows = schedRows_;
   const dated = {}, weekly = {};
   rows.forEach(r => {
     const nm = String(r[0]).trim(); out.has[nm] = true;
@@ -158,8 +194,68 @@ function schedules_(today) {
     const days = when === '매일' ? '일월화수목금토' : when === '평일' ? '월화수목금' : when === '주말' ? '토일' : when;
     if (days.indexOf(wd) >= 0) weekly[nm] = item;
   });
-  Object.keys(out.has).forEach(nm => { const x = dated[nm] || weekly[nm]; if (x && !x.off) out.today[nm] = x; });
+  Object.keys(out.has).forEach(nm => { const x = dated[nm] || weekly[nm]; if (x && !x.off) out.today[nm] = x; else out.off[nm] = true; });
   return out;
+}
+let schedRows_ = null;
+
+/* ---------- 미출근 (결근) ----------
+ * 출근해야 하는 날(평일 · 근무표에 있는 날, 일요일·휴일 제외)에 출근·휴가 기록이 하나도 없으면 미출근.
+ * 오늘은 12시가 지나야 미출근. 토요일은 근무표에 있는 사람만. 처음 기록이 생긴 날 이전은 세지 않음. */
+function absentSheet_() { return mk_(book_(), '미출근 사유', ['날짜', '이름', '사유', '입력 시각'], sh => { sh.getRange('A2:A1000').setNumberFormat('@'); sh.setColumnWidth(3, 260); }); }
+function absentReasons_() {
+  const sh = absentSheet_(), n = sh.getLastRow(), m = {};
+  if (n >= 2) sh.getRange(2, 1, n - 1, 3).getValues().forEach(r => { const d = dstr_(r[0]); if (d) m[String(r[1]).trim() + '|' + d] = String(r[2] || ''); });
+  return m;
+}
+function workday_(name, d, st) {
+  const kind = kindOf_(d, st);
+  if (kind === 'holiday') return false;
+  const sc = schedules_(d);
+  if (sc.has[name]) return !!sc.today[name];
+  return kind === 'weekday';
+}
+// 이번 달 1일 ~ 오늘의 미출근 날짜 [{d, wd, reason}]
+function absentDays_(name, now, recsAll) {
+  const st = settings_(), today = day_(now), afterNoon = minOfDay_(now) >= 12 * 60;
+  const all = recsAll || recent_(5000);
+  const mine = all.filter(r => r.name === name);
+  if (!mine.length) return [];
+  const first = day_(mine[0].t), have = {};
+  mine.forEach(r => { have[day_(r.t)] = true; });
+  const reasons = absentReasons_(), out = [];
+  const y = +Utilities.formatDate(now, TZ, 'yyyy'), mo = +Utilities.formatDate(now, TZ, 'M');
+  for (let dd = 1; dd <= 31; dd++) {
+    const d = new Date(y, mo - 1, dd, 12);
+    if (d.getMonth() !== mo - 1) break;
+    const ds = day_(d);
+    if (ds > today || ds < first) continue;
+    if (ds === today && !afterNoon) continue;
+    if (have[ds] || !workday_(name, d, st)) continue;
+    out.push({ d: ds, wd: '일월화수목금토'.charAt(d.getDay()), reason: reasons[name + '|' + ds] || '' });
+  }
+  return out;
+}
+// 미출근 사유 쓰기 (본인 인증)
+function absentReason_(p) {
+  const name = String(p.name || '').trim();
+  const bad = authOf_(name, p);
+  if (bad) return bad;
+  const date = String(p.date || ''), reason = String(p.reason || '').trim().slice(0, 200);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, error: '날짜 형식 오류' };
+  if (!reason) return { ok: false, error: '사유를 적어 주세요' };
+  const now = new Date();
+  if (!absentDays_(name, now).some(x => x.d === date)) return { ok: false, error: '그날은 미출근 날이 아니에요' };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = absentSheet_(), n = sh.getLastRow();
+    const rows = n >= 2 ? sh.getRange(2, 1, n - 1, 2).getValues() : [];
+    const i = rows.findIndex(r => dstr_(r[0]) === date && String(r[1]).trim() === name);
+    if (i >= 0) sh.getRange(i + 2, 3, 1, 2).setValues([[reason, now]]);
+    else sh.appendRow([date, name, reason, now]);
+  } finally { lock.releaseLock(); }
+  return { ok: true, name: name, date: date, absent: absentDays_(name, now) };
 }
 
 // 단말기 연결 기록 (5분에 한 번만 저장)
@@ -282,8 +378,7 @@ function init_(p) {
     })
   };
   if (p.full) { // 대시보드용 추가 정보
-    const used = leaveUsed_(now.getFullYear());
-    out.staff.forEach((x, i) => { const s = staff[i]; if (s.leave != null) x.leave = { total: s.leave, used: used[s.name] || 0 }; });
+    out.staff.forEach((x, i) => { const lv = leaveOf_(staff[i], now); if (lv) x.leave = lv; });
     out.missing = missingOuts_(all, now);
     out.devices = devices_();
     out.workEndStr = hhmm_(st.end);
@@ -447,9 +542,10 @@ function me_(p) {
   const out = { ok: true, name: name, month: rep.month, state: st0 === 'field' ? 'in' : st0 === 'early' ? 'out' : st0 === 'half' ? 'vac' : st0, detail: st0,
     firstIn: firstIn ? clock_(firstIn.t) : '', lastOut: last && last.type === '퇴근' ? clock_(last.t) : '',
     days: sum.days || 0, otMin: sum.ot || 0, nightMin: sum.night || 0, holMin: sum.hol || 0, pay: sum.pay || 0,
-    hasWage: person.wage > 0, late: sum.late || 0, miss: sum.miss || 0, unit: st.unit,
+    hasWage: person.wage > 0, late: sum.late || 0, miss: sum.miss || 0, early: sum.early || 0, unit: st.unit,
     today: mine.map(r => ({ type: r.type, time: clock_(r.t), note: r.note === '대시보드' ? '' : r.note })) };
-  if (person.leave != null) out.leave = { total: person.leave, used: leaveUsed_(now.getFullYear())[name] || 0 };
+  const lv = leaveOf_(person, now); if (lv) out.leave = lv;
+  out.absent = absentDays_(name, now);
   out.resv = myResv_(name);
   out.face = faceNames_().indexOf(name) >= 0;
   // 주간 리포트용 일별 근무·연장 (월초면 지난달도)
@@ -462,8 +558,8 @@ function me_(p) {
   // 근무 중이면 지금 퇴근했을 때 기준 오늘 연장 (집계에는 아직 '퇴근 누락'으로 빠져 있음)
   if (out.state === 'in' && last && last.type === '출근') {
     const kind = kindOf_(now, st);
-    const x = overtimeOf_(minOfDay_(last.t), minOfDay_(now), st, kind);
-    out.todayOtMin = Math.floor(x.ot / st.unit) * st.unit;
+    const s0 = minOfDay_(last.t), x = overtimeOf_(s0, s0 + Math.round((now - last.t) / 60000), st, kindOf_(last.t, st));
+    out.todayOtMin = x.ot;
     out.todayWorkMin = x.work;
     if (out.miss > 0) out.miss--; // 오늘 진행 중인 건 누락으로 치지 않음
   }
@@ -483,14 +579,18 @@ function kindOf_(d, st) {
   return 'weekday';
 }
 
-// 한 구간(s~e, 하루 중 분)의 근무·연장·야간. 토요일은 점심 공제 없이 토요일 정규 퇴근 이후가 연장
+/* 한 구간(s~e, 시작일 기준 분 · 자정을 넘기면 e > 1440)의 실근로·야간 — 근로기준법 기준
+ * 휴게(제54조): 4시간에 30분, 8시간에 1시간 이상. 점심시간과 겹친 만큼과 법정 최소 휴게 중 큰 값을 뺌
+ * 야간(제56조③): 22:00~06:00 (다음 날 새벽 포함)
+ * 연장(제53조·56조①)은 하루 8시간 · 주 40시간 넘는 실근로라서 날짜별로 모은 뒤 buildReport_에서 계산 */
 function overtimeOf_(s, e, st, kind) {
   if (e < s) e = s;
-  const holiday = kind === 'holiday', sat = kind === 'sat';
-  const work = (e - s) - (sat ? 0 : overlap_(s, e, st.lunchS, st.lunchE));
-  const night = overlap_(s, e, 22 * 60, 24 * 60) + overlap_(s, e, 0, 6 * 60);
-  const ot = holiday ? 0 : overlap_(s, e, sat ? st.satEnd : st.end, 24 * 60);
-  return { work: work, night: night, ot: ot, holiday: holiday };
+  const span = e - s;
+  const lunch = kind === 'sat' ? 0 : overlap_(s, e, st.lunchS, st.lunchE) + overlap_(s, e, st.lunchS + 1440, st.lunchE + 1440);
+  const need = span >= 540 ? 60 : span >= 270 ? 30 : 0;
+  const work = Math.max(0, span - Math.max(lunch, need));
+  const night = overlap_(s, e, 22 * 60, 30 * 60) + overlap_(s, e, 0, 6 * 60) + overlap_(s, e, 46 * 60, 54 * 60);
+  return { work: work, night: Math.min(night, work), ot: kind === 'holiday' ? 0 : Math.max(0, work - 480), holiday: kind === 'holiday' };
 }
 
 let holidayCache_ = null;
@@ -522,55 +622,92 @@ function buildReport_(month) {
   const sh = sheet_('기록');
   const n = sh.getLastRow();
   const rows = n < 2 ? [] : sh.getRange(2, 1, n - 1, 5).getValues();
-  const recs = rows.filter(r => r[0] instanceof Date && String(r[1]).trim() && Utilities.formatDate(r[0], TZ, 'yyyy-MM') === month)
+  // 주 40시간 계산에 이번 달 첫 주의 지난달 날짜가 필요해서 7일 앞부터 읽음 (출력은 이번 달만)
+  const mStart = Utilities.parseDate(month + '-01', TZ, 'yyyy-MM-dd');
+  const from = day_(new Date(mStart.getTime() - 7 * 864e5)), nextM = day_(new Date(mStart.getFullYear(), mStart.getMonth() + 1, 1, 12)).slice(0, 7);
+  const recs = rows.filter(r => r[0] instanceof Date && String(r[1]).trim())
     .map(r => ({ t: r[0], name: String(r[1]).trim(), type: String(r[2]).trim(), note: String(r[4] || '').trim() }))
+    .filter(r => { const d = day_(r.t); return d >= from && d.slice(0, 7) <= month; })
     .sort((a, b) => a.t - b.t);
 
-  const groups = {};
-  recs.forEach(r => { const k = r.name + '|' + day_(r.t); (groups[k] = groups[k] || []).push(r); });
+  // 사람별로 출근 → 다음 퇴근을 짝지음 (자정을 넘겨 다음 날 퇴근해도 출근한 날의 근무로)
+  const days = {}; // name|date → { name, date, d, segs:[], ins:[], outs:[], notes:[], vac, half, early }
+  const dayOf = (name, t) => { const k = name + '|' + day_(t); return days[k] = days[k] || { name: name, date: day_(t), d: t, segs: [], ins: [], outs: [], notes: [], vacF: false, vacH: false, early: false }; };
+  const open = {};
+  recs.forEach(r => {
+    const D = dayOf(r.name, r.t);
+    if (r.note && ['대시보드', '반차', '사후 입력', '조퇴', '외근'].indexOf(r.note) < 0) D.notes.push(r.note);
+    if (r.type === '휴가') { if (r.note === '반차') D.vacH = true; else D.vacF = true; return; }
+    if (r.type === '출근') {
+      const o = open[r.name];
+      if (o) dayOf(r.name, o.t).notes.push('퇴근 누락(' + clock_(o.t) + ')');
+      open[r.name] = r; D.ins.push(r); return;
+    }
+    if (r.type === '퇴근') {
+      const o = open[r.name];
+      if (!o || r.t - o.t > 24 * 3600e3) { D.notes.push('출근 누락(' + clock_(r.t) + ')'); return; }
+      const OD = dayOf(r.name, o.t);
+      const s0 = minOfDay_(o.t), e0 = s0 + Math.round((r.t - o.t) / 60000);
+      OD.segs.push([s0, e0]); OD.outs.push(r); if (r.note === '조퇴') OD.early = true;
+      if (OD !== D) OD.notes.push('익일 ' + clock_(r.t) + ' 퇴근');
+      open[r.name] = null;
+    }
+  });
+  Object.keys(open).forEach(nm => { if (open[nm]) dayOf(nm, open[nm].t).notes.push('퇴근 누락'); });
 
+  const reasons = absentReasons_();
+  const weekReg = {}; // name|월요일 → 이번 주 소정(8시간 이내) 근로 합
+  const monday = d => { const w = +Utilities.formatDate(d, TZ, 'u'); return day_(new Date(d.getTime() - (w - 1) * 864e5)); };
   const detail = [];
-  Object.keys(groups).sort((a, b) => {
-    const [na, da] = a.split('|'), [nb, db] = b.split('|');
-    return da < db ? -1 : da > db ? 1 : (na < nb ? -1 : 1);
-  }).forEach(k => {
-    const list = groups[k];
-    const name = list[0].name, d = list[0].t;
-    const kind = kindOf_(d, st), holiday = kind === 'holiday';
-    let open = null, work = 0, ot = 0, night = 0;
-    const notes = [];
-    const vac = list.some(r => r.type === '휴가');
-    const half = vac && !list.some(r => r.type === '휴가' && r.note !== '반차');
-    list.forEach(r => {
-      if (r.note && ['대시보드', '반차', '사후 입력'].indexOf(r.note) < 0) notes.push(r.note);
-      if (r.type === '출근') { if (open) notes.push('퇴근 누락(' + clock_(open.t) + ')'); open = r; }
-      else if (r.type === '퇴근') {
-        if (!open) { notes.push('출근 누락(' + clock_(r.t) + ')'); return; }
-        const x = overtimeOf_(minOfDay_(open.t), minOfDay_(r.t), st, kind);
-        work += x.work; ot += x.ot; night += x.night; open = null;
-      }
-    });
-    if (open) notes.push('퇴근 누락');
-    ot = Math.floor(ot / st.unit) * st.unit;
-    const hol8 = holiday ? Math.min(work, 480) : 0;
-    const holOver = holiday ? Math.max(0, work - 480) : 0;
-    const w = wage[name] || 0;
+  Object.keys(days).map(k => days[k]).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.name < b.name ? -1 : 1)).forEach(D => {
+    const kind = kindOf_(D.d, st), holiday = kind === 'holiday';
+    let work = 0, night = 0;
+    D.segs.forEach(g => { const x = overtimeOf_(g[0], g[1], st, kind); work += x.work; night += x.night; });
+    // 연장 = 하루 8시간 초과 + (8시간 이내 부분이) 주 40시간을 넘는 만큼. 휴일근로는 연장과 따로 (휴일 가산)
+    let ot = 0;
+    if (!holiday) {
+      const dayOt = Math.max(0, work - 480), reg = work - dayOt, wk = D.name + '|' + monday(D.d);
+      const before = weekReg[wk] || 0; weekReg[wk] = before + reg;
+      ot = dayOt + Math.max(0, Math.min(reg, before + reg - 2400));
+    }
+    if (D.date.slice(0, 7) !== month) return; // 지난달 날짜는 주 합계에만 씀
+    const hol8 = holiday ? Math.min(work, 480) : 0, holOver = holiday ? Math.max(0, work - 480) : 0;
+    const w = wage[D.name] || 0;
+    // 가산수당 = 통상시급 × (연장 0.5배 가산분이 아니라 '연장 가산율' 그대로 — 설정에서 정함)
     const pay = Math.round(w / 60 * (ot * st.otRate + night * st.nightRate + hol8 * st.hol8 + holOver * st.holOver));
-    const ins = list.filter(r => r.type === '출근'), outs = list.filter(r => r.type === '퇴근');
+    const vac = D.vacF || D.vacH, half = D.vacH && !D.vacF;
+    const sc = schedules_(D.d).today[D.name], expIn = sc ? hm_(sc.start, st.start) : st.start;
+    const late = !holiday && !D.vacF && D.ins.length > 0 && minOfDay_(D.ins[0].t) > expIn && !half;
+    const tags = [];
+    if (vac) tags.push(half ? '반차' : '휴가');
+    if (holiday) tags.push('휴일');
+    if (D.early) tags.push('조퇴');
     detail.push({
-      date: day_(d), wd: '일월화수목금토'.charAt(+Utilities.formatDate(d, TZ, 'u') % 7), name: name,
-      in: ins.length ? clock_(ins[0].t) : '', out: outs.length ? clock_(outs[outs.length - 1].t) : '',
-      work: work, ot: ot, night: night, hol: hol8 + holOver, pay: pay, late: !holiday && ins.length && minOfDay_(ins[0].t) > st.start,
-      note: ((vac ? (half ? '반차 ' : '휴가 ') : '') + (holiday ? '휴일 ' : '') + notes.join(', ')).trim(), vac: vac, half: half
+      date: D.date, wd: '일월화수목금토'.charAt(+Utilities.formatDate(D.d, TZ, 'u') % 7), name: D.name,
+      in: D.ins.length ? clock_(D.ins[0].t) : '', out: D.outs.length ? clock_(D.outs[D.outs.length - 1].t) : '',
+      work: work, ot: ot, night: night, hol: hol8 + holOver, pay: pay, late: late, early: D.early,
+      note: tags.concat(D.notes).join(' ').trim(), vac: vac, half: half
     });
   });
+  // 미출근(결근) 날도 상세에 (사유 포함)
+  const nowD = new Date(), all = recs.length ? recent_(5000) : [];
+  if (month <= day_(nowD).slice(0, 7)) staff.forEach(s => {
+    const ref = month === day_(nowD).slice(0, 7) ? nowD : new Date(mStart.getFullYear(), mStart.getMonth() + 1, 0, 23, 59);
+    absentDays_(s.name, ref, all).forEach(x => {
+      detail.push({ date: x.d, wd: x.wd, name: s.name, in: '', out: '', work: 0, ot: 0, night: 0, hol: 0, pay: 0, late: false, early: false,
+        note: '미출근' + (x.reason ? ' (사유: ' + x.reason + ')' : ' (사유 없음)'), vac: false, half: false, absent: true });
+    });
+  });
+  detail.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.name < b.name ? -1 : 1));
 
   const sum = {};
   staff.map(s => s.name).concat(detail.map(x => x.name)).forEach(nm => {
-    if (!sum[nm]) sum[nm] = { name: nm, days: 0, work: 0, ot: 0, night: 0, hol: 0, pay: 0, late: 0, miss: 0, vac: 0 };
+    if (!sum[nm]) sum[nm] = { name: nm, days: 0, work: 0, ot: 0, night: 0, hol: 0, pay: 0, late: 0, miss: 0, vac: 0, early: 0, absent: 0 };
   });
   detail.forEach(x => {
     const s = sum[x.name];
+    if (x.absent) { s.absent++; return; }
+    if (x.early) s.early++;
     if (x.vac) s.vac += x.half ? 0.5 : 1;
     if (x.vac && !x.work) return;
     s.days++; s.work += x.work; s.ot += x.ot; s.night += x.night; s.hol += x.hol; s.pay += x.pay;
@@ -589,10 +726,10 @@ function writeReport_(month) {
   let sh = ss.getSheetByName(title);
   if (sh) sh.clear(); else sh = ss.insertSheet(title);
 
-  const head1 = [['이름', '근무일', '총 근무(시간)', '연장(시간)', '야간(시간)', '휴일(시간)', '시급(원)', '추가수당(원)', '지각', '기록 누락']];
-  const body1 = rep.summary.map(s => [s.name, s.days, h_(s.work), h_(s.ot), h_(s.night), h_(s.hol), rep.wage[s.name] || 0, s.pay, s.late, s.miss]);
+  const head1 = [['이름', '근무일', '총 근무(시간)', '연장(시간)', '야간(시간)', '휴일(시간)', '시급(원)', '추가수당(원)', '지각', '기록 누락', '조퇴', '미출근', '휴가(일)']];
+  const body1 = rep.summary.map(s => [s.name, s.days, h_(s.work), h_(s.ot), h_(s.night), h_(s.hol), rep.wage[s.name] || 0, s.pay, s.late, s.miss, s.early || 0, s.absent || 0, s.vac || 0]);
   sh.getRange(1, 1).setValue(month + ' 근태 집계 (만든 시각 ' + Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm') + ')').setFontWeight('bold').setFontSize(13);
-  sh.getRange(2, 1).setValue('기록 탭을 고친 뒤 메뉴 [근태 → 집계]를 다시 실행하면 새로 계산됩니다. 수당 = 시급 × (연장×' + rep.settings.otRate + ' + 야간×' + rep.settings.nightRate + ' + 휴일×' + rep.settings.hol8 + '/' + rep.settings.holOver + ')').setFontColor('#666');
+  sh.getRange(2, 1).setValue('기록 탭을 고친 뒤 메뉴 [근태 → 집계]를 다시 실행하면 새로 계산됩니다. 수당 = 시급 × (연장×' + rep.settings.otRate + ' + 야간×' + rep.settings.nightRate + ' + 휴일×' + rep.settings.hol8 + '/' + rep.settings.holOver + ') · 근로기준법: 실근로 1분 단위, 휴게 4시간당 30분, 연장 = 하루 8시간·주 40시간 초과, 야간 22~06시').setFontColor('#666');
   sh.getRange(4, 1, 1, head1[0].length).setValues(head1).setFontWeight('bold').setBackground('#eef2f7');
   if (body1.length) {
     sh.getRange(5, 1, body1.length, head1[0].length).setValues(body1);
@@ -607,13 +744,13 @@ function writeReport_(month) {
   const head2 = [['날짜', '요일', '이름', '출근', '퇴근', '근무(시간)', '연장(시간)', '야간(시간)', '휴일(시간)', '추가수당(원)', '비고']];
   sh.getRange(top - 1, 1).setValue('일별 상세').setFontWeight('bold');
   sh.getRange(top, 1, 1, head2[0].length).setValues(head2).setFontWeight('bold').setBackground('#eef2f7');
-  const body2 = rep.detail.map(x => [x.date, x.wd, x.name, x.in, x.out, h_(x.work), h_(x.ot), h_(x.night), h_(x.hol), x.pay, (x.late ? '지각 ' : '') + x.note]);
+  const body2 = rep.detail.map(x => [x.date, x.wd, x.name, x.in, x.out, h_(x.work), h_(x.ot), h_(x.night), h_(x.hol), x.pay, ((x.late ? '지각 ' : '') + x.note).trim()]);
   if (body2.length) {
     sh.getRange(top + 1, 1, body2.length, 1).setNumberFormat('@');
     sh.getRange(top + 1, 4, body2.length, 2).setNumberFormat('@');
     sh.getRange(top + 1, 1, body2.length, head2[0].length).setValues(body2);
     sh.getRange(top + 1, 10, body2.length, 1).setNumberFormat('#,##0');
-    body2.forEach((r, i) => { if (/누락/.test(r[10])) sh.getRange(top + 1 + i, 1, 1, head2[0].length).setBackground('#fff3cd'); });
+    body2.forEach((r, i) => { if (/누락|미출근/.test(r[10])) sh.getRange(top + 1 + i, 1, 1, head2[0].length).setBackground('#fff3cd'); });
   }
   sh.setFrozenRows(0);
   sh.autoResizeColumns(1, 11);

@@ -2129,7 +2129,7 @@ function renderOffice(){
   });
   st.forEach(function(s){ if (s.bday === md) al.push('<div class="ofal bd">🎂 오늘 <b>' + esc(s.name) + '</b> 생일이에요!</div>'); });
   $('#ofAlerts').innerHTML = al.join('');
-  var order = { in:0, field:1, early:2, out:3, half:4, vac:5, none:6 };
+  var order = { in:0, field:1, early:2, out:3, half:4, vac:5, none:6, pre:6, off:7 };
   // 보안: 시각은 숨기고 상태만 (출근 · 퇴근 · 조퇴 · 외근 · 휴가 · 반차)
   $('#ofList').innerHTML = st.length ? st.slice().sort(function(a, b){ return (order[ofSt(a)] || 0) - (order[ofSt(b)] || 0); }).map(function(s){
     var k = ofSt(s);
@@ -2140,7 +2140,8 @@ function renderOffice(){
 var OF_ICON = { in:'🟢', field:'🚗', out:'🔵', early:'🌆', vac:'🌴', half:'🌗', none:'⚪' };
 var OF_LABEL = { in:'근무 중', field:'외근 중', out:'퇴근', early:'조퇴', vac:'휴가', half:'반차', none:'미출근' };
 var OF_SHORT = { in:'출근', field:'외근', out:'퇴근', early:'조퇴', vac:'휴가', half:'반차', none:'미출근' };
-function ofSt(s){ var d = s.detail || s.state; return OF_ICON[d] ? d : s.state; }
+function ofSt(s){ var d = s.detail || s.state; d = OF_ICON[d] ? d : s.state; return d === 'none' && !s.exp ? 'off' : d === 'none' && new Date().getHours() < 12 ? 'pre' : d; }
+OF_ICON.pre = '⚪'; OF_ICON.off = '⚪'; OF_LABEL.pre = '출근 전'; OF_LABEL.off = '휴무'; OF_SHORT.pre = '출근 전'; OF_SHORT.off = '휴무';
 var ofSel = null, ofBusy = false;
 $('#ofList').addEventListener('click', function(ev){
   var b = ev.target.closest('.ofp'); if (!b || !office) return;

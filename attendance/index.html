@@ -109,6 +109,12 @@ input,select{font:inherit;color:var(--text)}
 .box{padding:1.1rem 1.2rem;flex:none}
 .box h3{font-size:1.05rem;color:var(--muted);margin-bottom:.7rem;display:flex;align-items:center}
 .box h3 em{margin-left:auto;font-style:normal;font-weight:500;font-size:.9rem;color:var(--dim)}
+.ab{display:flex;align-items:center;gap:.6rem;padding:.55rem 0;border-top:1px solid var(--line);font-size:1.1rem}
+.ab b{flex:0 0 auto;min-width:6.5rem}
+.ab input{flex:1;min-width:0;font:inherit;font-size:1.05rem;padding:.55rem .7rem;border-radius:10px;border:1px solid var(--line);background:var(--card2);color:var(--text)}
+.ab .ok{flex:1;color:var(--green)}
+.ab button{flex:0 0 auto;padding:.55rem 1rem;border-radius:10px;background:var(--card2);font:inherit;font-weight:700}
+.ab button.go{background:var(--blue);color:#fff}
 .rv{display:flex;align-items:center;gap:.7rem;padding:.55rem 0;border-top:1px solid var(--line);font-size:1.1rem}
 .rv:first-of-type{border-top:none}
 .rv .tg{font-size:.9rem;font-weight:800;border-radius:.6rem;padding:.2rem .55rem;flex:none;background:var(--orange2);color:var(--orange)}
@@ -302,6 +308,7 @@ input,select{font:inherit;color:var(--text)}
     <div id="mePriv" class="hide">
       <div class="card today" id="meToday"></div>
       <div class="card box" id="meResv"></div>
+      <div class="card box hide" id="meAbs"></div>
       <div class="card box" id="meMonth"></div>
       <div class="row2">
         <button type="button" class="wide tap" id="meFace">😀 얼굴 등록</button>
@@ -472,7 +479,8 @@ setInterval(function(){
   if (idleLeft <= 0) goHome();
 }, 1000);
 document.addEventListener('pointerdown', bump, true);
-function goHome(){ me = null; go('home'); }
+var meCred = null; // 내 근무 기록을 연 동안만 (미출근 사유 저장용)
+function goHome(){ me = null; meCred = null; go('home'); }
 [].forEach.call(document.querySelectorAll('[data-home]'), function(b){ b.onclick = goHome; });
 
 /* ---------- 시계 ---------- */
@@ -506,7 +514,7 @@ function load(){
 function stShort(s){
   // 보안: 다른 사람이 볼 수 있는 화면이라 시각은 숨기고 상태만
   return s.detail === 'field' ? '외근' : s.detail === 'early' ? '조퇴' : s.state === 'in' ? '출근' : s.state === 'out' ? '퇴근' :
-    s.detail === 'half' ? '반차' : s.state === 'vac' ? '휴가' : '미출근';
+    s.detail === 'half' ? '반차' : s.state === 'vac' ? '휴가' : !s.exp ? '휴무' : afterNoon() ? '미출근' : '출근 전';
 }
 function render(){
   var working = staff.filter(function(s){ return s.state === 'in'; });
@@ -529,7 +537,12 @@ function byName(n){ return staff.filter(function(s){ return s.name === n; })[0] 
 var mode = 'punch', pmode = 'in', workStart = 540, workEnd = 1080;
 var GUIDE = { in:'이름을 누르면 출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>', out:'이름을 누르면 출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>', early:'이름을 누르면 <b>조퇴</b>로 기록해요' };
 // 기본 탭: 근무 시간 절반 전엔 출근, 그 뒤엔 퇴근
-function defMode(){ var d = new Date(), m = d.getHours() * 60 + d.getMinutes(); return m < (workStart + workEnd) / 2 ? 'in' : 'out'; }
+// 기본 탭: 아직 출근 안 한 사람이 있으면 출근, 출근할 사람이 모두 근무 중이면 퇴근 (이름을 누르면 그 사람 상태대로 다시 바뀜)
+function defMode(){
+  var left = staff.filter(function(s){ return s.state === 'none' && s.exp; }).length, working = staff.filter(function(s){ return s.state === 'in'; }).length;
+  return !left && working ? 'out' : 'in';
+}
+function afterNoon(){ return new Date().getHours() >= 12; }
 function openNames(m){
   mode = m;
   $('#nTitle').textContent = m === 'punch' ? '출 / 퇴근' : '내 근무';
@@ -689,6 +702,7 @@ function runTask(s, t, cred, fast){
       showFail(msg); return;
     }
     if (viaPin) closePin();
+    if (t.kind === 'auth') meCred = cred.pin ? { pin:cred.pin } : { face:'1' };
     afterTask(s, t, j);
   }).catch(function(){
     loading(false);
@@ -825,6 +839,31 @@ function openMeLite(name){
   go('me'); renderMe();
 }
 // PIN·얼굴 확인 후: 근무 기록까지
+/* 미출근 사유: 날짜는 자동, 사유 적고 확인 → 바로 저장 */
+function renderAbs(j){
+  var a = j.absent || [];
+  show($('#meAbs'), a.length > 0);
+  if (!a.length) return;
+  $('#meAbs').innerHTML = '<h3>⚠ 미출근 <em>사유를 적고 확인을 누르세요</em></h3>' + a.map(function(x, i){
+    return '<div class="ab"><b>' + esc(mdw(x.d)) + '</b>' +
+      (x.reason ? '<span class="ok ell">✓ ' + esc(x.reason) + '</span><button type="button" data-ab-edit="' + i + '">고치기</button>'
+        : '<input type="text" maxlength="200" placeholder="미출근 사유 (예: 병가, 개인 사정)" data-ab-in="' + i + '"><button type="button" class="go" data-ab-ok="' + i + '">확인</button>') + '</div>';
+  }).join('');
+}
+$('#meAbs').addEventListener('click', function(ev){
+  var e = ev.target.getAttribute('data-ab-edit');
+  if (e != null) { me.absent[+e].reason = ''; renderAbs(me); var inp = $('#meAbs').querySelector('[data-ab-in="' + e + '"]'); if (inp) inp.focus(); return; }
+  var k = ev.target.getAttribute('data-ab-ok'); if (k == null || !me || !meCred) return;
+  var x = me.absent[+k], inp2 = $('#meAbs').querySelector('[data-ab-in="' + k + '"]'), why = inp2 ? inp2.value.trim() : '';
+  if (!why) { inp2 && inp2.focus(); return; }
+  ev.target.disabled = true; ev.target.textContent = '저장 중';
+  api(Object.assign({ action:'absent', name:me.name, date:x.d, reason:why }, meCred)).then(function(j){
+    if (!j.ok) { showFail(j.error || '저장하지 못했어요'); ev.target.disabled = false; ev.target.textContent = '확인'; return; }
+    me.absent = j.absent; renderAbs(me);
+    showResultSimple('✅', '적용 완료', '', '<b>' + esc(mdw(x.d)) + '</b> 미출근 사유를 저장했어요');
+    resHome = false; // 다른 날 사유도 이어서 쓸 수 있게 내 근무 화면에 머묾
+  }).catch(function(){ showFail('네트워크 오류 · 다시 시도하세요'); ev.target.disabled = false; ev.target.textContent = '확인'; });
+});
 function openMe(j){ j.unlocked = true; me = j; if (view !== 'me') go('me'); renderMe(); }
 function refreshMe(){
   if (!me) return;
@@ -862,9 +901,11 @@ function renderMe(){
     return '<div class="rv"><span class="tg ' + esc(r.kind) + '">' + esc(r.kind) + '</span><span class="ell"><b>' + esc(mdw(r.date)) + '</b> <small>' + esc(t) + (r.status === '외근중' ? ' · 진행 중' : '') + '</small></span>' +
       (r.status === '대기' ? '<button type="button" data-cancel="' + esc(r.id) + '">취소</button>' : '') + '</div>';
   }).join('') : '<div class="rv"><span><small>예약이 없어요. 외근·휴가·반차를 누르면 날짜를 정할 수 있어요</small></span></div>');
+  renderAbs(j);
   var m = +String(j.month || '').slice(5) || (new Date().getMonth() + 1);
   var cells = [['근무일', (j.days || 0) + '일'], ['연장', durS(j.otMin)], ['야간', durS(j.nightMin)], ['휴일 근무', durS(j.holMin)],
-    ['지각', (j.late || 0) + '번', j.late > 0], ['퇴근 누락', (j.miss || 0) + '번', j.miss > 0]];
+    ['지각', (j.late || 0) + '번', j.late > 0], ['조퇴', (j.early || 0) + '번', j.early > 0], ['퇴근 누락', (j.miss || 0) + '번', j.miss > 0],
+    ['미출근', (j.absent || []).length + '일', (j.absent || []).length > 0]];
   if (j.leave) cells.push(['연차 남음', (j.leave.total - j.leave.used) + '/' + j.leave.total + '일']);
   if (j.hasWage) cells.push(['추가 수당', (j.pay || 0).toLocaleString() + '원']);
   var days = (j.daily || []).slice(-7), mx = Math.max.apply(null, days.map(function(x){ return x.work || 0; }).concat([480]));
