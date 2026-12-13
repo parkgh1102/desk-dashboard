@@ -264,7 +264,7 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 
   <div class="col">
     <section class="card" id="agenda">
-      <div class="label">일정<span class="sp"></span><span class="badge zero hide" id="mail"></span></div>
+      <div class="label">일정</div>
       <div id="agList"></div>
     </section>
     <section class="card" id="todo">
@@ -709,16 +709,15 @@ function renderTransit(){
 }
 
 /* ---------- 일정 + 메일 + 메시지 (Apps Script) ---------- */
-var events = [], unread = null, lastSync = null, syncErr = null, messages = [];
+var events = [], lastSync = null, syncErr = null, messages = [];
 var dismissed = store.get('dash.dismissed', []);
 function loadCal(){
-  if (!cfg.scriptUrl) { renderAgenda(); renderMail(); renderSync(); renderMsg(); return; }
+  if (!cfg.scriptUrl) { renderAgenda(); renderSync(); renderMsg(); return; }
   fetch(api('cal')).then(function(r){ return r.json(); }).then(function(j){
     if (!j.ok) throw new Error(j.error || '응답 오류');
     events = (j.events || []).map(function(e){
       return { title:e.title, location:e.location, allDay:e.allDay, color:e.color, s:new Date(e.start), e:new Date(e.end) };
     });
-    unread = (typeof j.unread === 'number') ? j.unread : null;
     messages = j.messages || [];
     ddays = j.ddays || [];
     if (Array.isArray(j.todos)) {
@@ -728,7 +727,7 @@ function loadCal(){
     }
     lastSync = new Date(); syncErr = (j.kakao && !j.kakao.ok) ? '카카오: ' + j.kakao.error : null;
   }).catch(function(err){ syncErr = err.message || '연결 실패'; })
-    .then(function(){ renderAgenda(); renderMail(); renderSync(); renderMsg(); renderTodos(); renderDday(); checkMeetings(); });
+    .then(function(){ renderAgenda(); renderSync(); renderMsg(); renderTodos(); renderDday(); checkMeetings(); });
 }
 function renderSync(){
   var el = $('#sync');
@@ -737,13 +736,6 @@ function renderSync(){
   el.className = ''; el.title = '';
   el.textContent = imported ? '✓ 설정 가져옴' : (lastSync ? '동기화 ' + hm(lastSync) : '');
   if (imported) setTimeout(function(){ imported = false; renderSync(); }, 8000);
-}
-function renderMail(){
-  var m = $('#mail');
-  if (unread == null) { show(m, false); return; }
-  show(m, true);
-  m.className = 'badge' + (unread ? '' : ' zero');
-  m.innerHTML = '✉️ 안 읽은 메일 <b>' + (unread > 999 ? '999+' : unread) + '</b>';
 }
 function msgId(x){ return x.text + '|' + (x.at || ''); }
 function renderMsg(){
@@ -1025,7 +1017,7 @@ form.addEventListener('submit', function(ev){
   cfg.newsOn = f.newsOn.checked; cfg.newsQuery = nq;
   if (pendingIp) { m.ip = pendingIp; lastIp = pendingIp; pendingIp = null; }
   saveCfg(); closeSettings();
-  events = []; unread = null; syncErr = null; lastMin = -1;
+  events = []; syncErr = null; lastMin = -1;
   applyMode(); loadCal(); applyNight(); tick();
   if (newsChanged) { news = []; loadNews(); }
 });

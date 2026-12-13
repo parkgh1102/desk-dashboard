@@ -13,7 +13,7 @@ const KEY = 'CHANGE-ME-to-a-long-random-string';
 const CALENDAR_IDS = [];
 
 // 안 읽은 메일 수를 보여줄지 (false면 Gmail 권한을 쓰지 않음)
-const SHOW_GMAIL = true;
+const SHOW_GMAIL = false;
 
 // 버스: 공공데이터포털 "서울특별시_정류소정보조회 서비스" 인증키 (Decoding 키)
 const BUS_KEY = '';
