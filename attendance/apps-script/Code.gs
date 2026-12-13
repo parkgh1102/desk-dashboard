@@ -319,7 +319,6 @@ function writeReport_(month) {
   }
   sh.setFrozenRows(0);
   sh.autoResizeColumns(1, 11);
-  ss.setActiveSheet(sh);
   return rep;
 }
 
@@ -341,11 +340,34 @@ function reportLastMonth() {
   writeReport_(Utilities.formatDate(d, TZ, 'yyyy-MM'));
 }
 
+/* ---------- 자동 집계 + 체크박스로 집계 ---------- */
+const REPORT_NOW = '이번 달 집계 만들기';
+const REPORT_PREV = '지난 달 집계 만들기';
+
+// 1시간마다: 이번 달 집계 갱신 (매월 1~7일에는 지난 달도 갱신)
+function autoReport() {
+  reportThisMonth();
+  if (+Utilities.formatDate(new Date(), TZ, 'd') <= 7) reportLastMonth();
+}
+
+// 설정 탭의 '집계 만들기' 체크박스를 누르면 바로 집계 (설치형 트리거)
+function onAttendanceEdit(e) {
+  const r = e.range, sh = r.getSheet();
+  if (sh.getName() !== '설정' || r.getColumn() !== 2 || r.getValue() !== true) return;
+  const label = String(sh.getRange(r.getRow(), 1).getValue()).trim();
+  if (label !== REPORT_NOW && label !== REPORT_PREV) return;
+  if (label === REPORT_NOW) reportThisMonth(); else reportLastMonth();
+  r.setValue(false);
+}
+
 /* ---------- 처음 한 번: 편집기에서 setup 실행 ---------- */
+// 시트에 붙은 스크립트면 그 시트를, 따로 만든 스크립트면 '출퇴근 기록' 시트를 새로 만들어 씁니다.
 function setup() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) throw new Error('구글 시트에서 [확장 프로그램 → Apps Script]로 연 편집기에서 실행하세요.');
-  PropertiesService.getScriptProperties().setProperty('SHEET_ID', ss.getId());
+  const props = PropertiesService.getScriptProperties();
+  let ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss && props.getProperty('SHEET_ID')) ss = SpreadsheetApp.openById(props.getProperty('SHEET_ID'));
+  if (!ss) ss = SpreadsheetApp.create('출퇴근 기록');
+  props.setProperty('SHEET_ID', ss.getId());
   ss.setSpreadsheetTimeZone(TZ);
 
   mk_(ss, '직원', ['이름', 'PIN(4자리)', '시급(원)', '사용'], sh => {
@@ -365,11 +387,27 @@ function setup() {
     sh.setColumnWidth(1, 200); sh.setColumnWidth(3, 360);
   });
   mk_(ss, '휴일', ['날짜', '이름'], sh => { sh.getRange('A2:A').setNumberFormat('yyyy-mm-dd'); });
-  addMissingSettings_(ss.getSheetByName('설정'));
+  const setSh = ss.getSheetByName('설정');
+  addMissingSettings_(setSh);
+  // 집계 체크박스 두 줄 (설정 탭 맨 아래)
+  const labels = setSh.getDataRange().getValues().map(r => String(r[0]).trim());
+  [[REPORT_NOW, '체크하면 바로 집계 탭을 만들어요 (1시간마다 자동으로도 갱신)'], [REPORT_PREV, '월초 급여 정산용']].forEach(x => {
+    if (labels.indexOf(x[0]) >= 0) return;
+    const row = setSh.getLastRow() + 1;
+    setSh.getRange(row, 1, 1, 3).setValues([[x[0], false, x[1]]]);
+    setSh.getRange(row, 2).setNumberFormat('General').setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
+    setSh.getRange(row, 1).setFontWeight('bold');
+  });
   const first = ss.getSheets()[0];
   if (first.getName() !== '직원' && first.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(first);
+
+  // 트리거 (중복 없이)
+  const have = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
+  if (have.indexOf('onAttendanceEdit') < 0) ScriptApp.newTrigger('onAttendanceEdit').forSpreadsheet(ss).onEdit().create();
+  if (have.indexOf('autoReport') < 0) ScriptApp.newTrigger('autoReport').timeBased().everyHours(1).create();
+
   importHolidays();
-  Logger.log('준비 완료: ' + ss.getUrl());
+  Logger.log('준비 완료! 시트 주소: ' + ss.getUrl());
 }
 
 // 예전 버전으로 만든 설정 탭에 새 항목을 추가
