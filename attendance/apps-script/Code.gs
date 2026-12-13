@@ -30,7 +30,9 @@ const DEFAULT_SETTINGS = [
   ['휴일 가산율(8시간 이내)', 1.5, '주말·휴일 근무'],
   ['휴일 가산율(8시간 초과)', 2.0, ''],
   ['중복 기록 무시(분)', 2, '같은 사람이 이 시간 안에 다시 찍으면 무시'],
-  ['요약 메일 받을 주소', '', '매달 1일 아침 지난달 근태 요약을 보낼 주소. 비우면 이 스크립트 주인 메일, 여러 명은 쉼표로, "끔"이면 안 보냄']
+  ['요약 메일 받을 주소', '', '매달 1일 아침 지난달 근태 요약을 보낼 주소. 비우면 이 스크립트 주인 메일, 여러 명은 쉼표로, "끔"이면 안 보냄'],
+  ['관리자 PIN', '', '단말기 ⚙(설정·관리자 화면)를 열 때 묻는 숫자 4자리. 비우면 누구나 열 수 있어요'],
+  ['퇴근 깜빡 알림(분)', 60, '퇴근 시각(근무표 또는 정규 퇴근)에서 이만큼 지나도 출근 상태면 요약 메일 주소로 알림. 0이면 끔']
 ];
 
 function doGet(e) {
@@ -46,6 +48,8 @@ function doGet(e) {
     if (p.action === 'faceDel') return json_(faceDel_(p));
     if (p.action === 'admin') return json_(admin_(p));
     if (p.action === 'absent') return json_(absentReason_(p));
+    if (p.action === 'adminData') return json_(adminData_(p));
+    if (p.action === 'adminOp') return json_(adminOp_(p));
     return json_(init_(p));
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
@@ -96,7 +100,9 @@ function settings_() {
     hol8: num('휴일 가산율(8시간 이내)', 1.5),
     holOver: num('휴일 가산율(8시간 초과)', 2.0),
     dup: num('중복 기록 무시(분)', 2),
-    mailTo: String(s['요약 메일 받을 주소'] || '').trim()
+    mailTo: String(s['요약 메일 받을 주소'] || '').trim(),
+    adminPin: pin_(s['관리자 PIN']),
+    forgotMin: num('퇴근 깜빡 알림(분)', 60)
   };
 }
 
@@ -328,7 +334,7 @@ function recent_(limit) {
   return sh.getRange(from, 1, n - from + 1, 5).getValues()
     .map((r, i) => ({ row: from + i, r: r }))
     .filter(x => x.r[0] instanceof Date && String(x.r[1]).trim())
-    .map(x => ({ t: x.r[0], name: String(x.r[1]).trim(), type: String(x.r[2]).trim(), note: String(x.r[4] || '').trim(), row: x.row }));
+    .map(x => ({ t: x.r[0], name: String(x.r[1]).trim(), type: String(x.r[2]).trim(), src: String(x.r[3] || '').trim(), note: String(x.r[4] || '').trim(), row: x.row }));
 }
 
 // 오늘 기록 → 상태: in(근무) | field(외근) | out(퇴근) | vac(휴가) | half(반차) | none
@@ -358,7 +364,7 @@ function init_(p) {
   const out = {
     ok: true,
     company: st.company,
-    workStart: st.start, workEnd: st.end,
+    workStart: st.start, workEnd: st.end, adminLock: !!st.adminPin,
     dayKind: kind,
     now: now.toISOString(),
     notices: notices_(now),
@@ -450,7 +456,9 @@ function punch_(p) {
     const st = settings_();
     const mine = recent_(800).filter(r => r.name === name && day_(r.t) === day_(now));
     const last = mine[mine.length - 1];
-    if (last && now - last.t < st.dup * 60000) {
+    // 같은 동작을 연달아 누른 것만 중복으로 무시 (출근 직후 퇴근처럼 다른 동작은 그대로 기록)
+    const want = op === 'in' ? '출근' : op === 'out' ? '퇴근' : (last && last.type === '출근' ? '퇴근' : '출근');
+    if (last && last.type === want && now - last.t < st.dup * 60000) {
       return { ok: true, dup: true, name: name, type: last.type, time: clock_(last.t) };
     }
     let type = last && last.type === '출근' ? '퇴근' : '출근';
@@ -866,9 +874,43 @@ function sendSummaryMail_(month, partial) {
   html += '<p style="margin-top:18px"><a href="' + url + '">시트에서 일별 상세 보기 →</a></p>' +
     '<p style="color:#888;font-size:12px">추가수당 = 시급 × (연장×' + rep.settings.otRate + ' + 야간×' + rep.settings.nightRate +
     ' + 휴일×' + rep.settings.hol8 + '/' + rep.settings.holOver + '). 시급이 비어 있는 직원은 수당이 0원으로 계산됩니다. 받을 주소는 설정 탭 \'요약 메일 받을 주소\'에서 바꿀 수 있어요.</p></div>';
-  MailApp.sendEmail({ to: to, subject: title, htmlBody: html, name: (st.company || '출퇴근') + ' 근태' });
+  const mail = { to: to, subject: title, htmlBody: html, name: (st.company || '출퇴근') + ' 근태' };
+  if (!partial) { try { mail.attachments = [workPdf_(rep, st, month)]; } catch (e) { Logger.log('PDF 실패: ' + e); } }
+  MailApp.sendEmail(mail);
   return to;
 }
+
+/* 월 근무 확인서 PDF: 사람마다 한 쪽 (근로기준법 기준 집계 · 확인 서명란) */
+function workPdf_(rep, st, month) {
+  const [y, m] = month.split('-');
+  const hr = min => { min = Math.round(min || 0); const h = Math.floor(min / 60), mm = min % 60; return min ? h + ':' + ('0' + mm).slice(-2) : '-'; };
+  const won = n => n ? Number(n).toLocaleString('ko-KR') + '원' : '-';
+  const cell = 'border:1px solid #999;padding:3px 5px;font-size:10px;text-align:center';
+  const now = new Date();
+  const pages = staff_().map(s => {
+    const sum = rep.summary.filter(x => x.name === s.name)[0] || {};
+    const det = rep.detail.filter(x => x.name === s.name);
+    const lv = leaveOf_(s, now);
+    const rows = det.map(x => '<tr>' + [x.date.slice(5).replace('-', '/') + '(' + x.wd + ')', x.in || '-', x.out || '-', hr(x.work), hr(x.ot), hr(x.night), hr(x.hol),
+      esc_(((x.late ? '지각 ' : '') + x.note).trim()) || ''].map((v, i) => '<td style="' + cell + (i === 7 ? ';text-align:left' : '') + '">' + v + '</td>').join('') + '</tr>').join('');
+    return '<div style="page-break-after:always;font-family:sans-serif;color:#111">' +
+      '<h2 style="text-align:center;margin:0 0 4px">근 무 확 인 서</h2>' +
+      '<div style="text-align:center;color:#555;font-size:11px;margin-bottom:12px">' + esc_(st.company || '') + ' · ' + y + '년 ' + (+m) + '월</div>' +
+      '<table style="border-collapse:collapse;width:100%;margin-bottom:10px">' +
+      '<tr>' + ['성명', '근무일', '총 근로', '연장', '야간', '휴일', '휴가', '지각', '조퇴', '미출근', '가산수당'].map(h => '<th style="' + cell + ';background:#eee">' + h + '</th>').join('') + '</tr>' +
+      '<tr>' + [esc_(s.name), (sum.days || 0) + '일', hr(sum.work), hr(sum.ot), hr(sum.night), hr(sum.hol), (sum.vac || 0) + '일', (sum.late || 0) + '회', (sum.early || 0) + '회', (sum.absent || 0) + '일', won(sum.pay)]
+        .map(v => '<td style="' + cell + '">' + v + '</td>').join('') + '</tr></table>' +
+      (lv ? '<div style="font-size:11px;margin-bottom:8px">연차: 발생 ' + lv.total + '일 · 사용 ' + lv.used + '일 · 남음 ' + (lv.total - lv.used) + '일</div>' : '') +
+      '<table style="border-collapse:collapse;width:100%"><tr>' + ['날짜', '출근', '퇴근', '근로', '연장', '야간', '휴일', '비고'].map(h => '<th style="' + cell + ';background:#eee">' + h + '</th>').join('') + '</tr>' +
+      (rows || '<tr><td colspan="8" style="' + cell + '">기록 없음</td></tr>') + '</table>' +
+      '<div style="font-size:9px;color:#555;margin-top:8px">근로기준법 기준: 휴게(4시간 30분·8시간 1시간) 공제, 연장 = 하루 8시간·주 40시간 초과, 야간 22:00~06:00, 휴일 8시간 이내 ' + st.hol8 + '배·초과 ' + st.holOver + '배, 1분 단위. 시간은 시:분.</div>' +
+      '<div style="margin-top:24px;font-size:12px;display:flex;justify-content:space-between"><span>위 근무 내용을 확인합니다.</span><span>' + Utilities.formatDate(now, TZ, 'yyyy년 M월 d일') + '</span></div>' +
+      '<div style="margin-top:18px;font-size:12px;text-align:right">근로자 ' + esc_(s.name) + ' (서명) ________ &nbsp;&nbsp; 사업주 (서명) ________</div></div>';
+  });
+  const html = '<html><head><meta charset="utf-8"></head><body style="margin:24px">' + pages.join('') + '</body></html>';
+  return Utilities.newBlob(html, 'text/html', 'work.html').getAs('application/pdf').setName(y + '년 ' + (+m) + '월 근무 확인서.pdf');
+}
+
 function esc_(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
 
 /* ---------- 처음 한 번: 편집기에서 setup 실행 ---------- */
@@ -1136,7 +1178,104 @@ function applyDue_(force) {
   }
   return done;
 }
-function reserveTick() { applyDue_(true); }
+function reserveTick() { applyDue_(true); try { forgotOutCheck_(); } catch (e) { Logger.log(e); } }
+
+/* ---------- 관리자 (단말기 ⚙) ---------- */
+function adminAuth_(p) {
+  try { addMissingSettings_(sheet_('설정')); } catch (_) {}
+  const st = settings_();
+  if (!st.adminPin) return null; // 관리자 PIN을 안 정했으면 열림
+  const cache = CacheService.getScriptCache(), fails = +(cache.get('fail_admin') || 0);
+  if (fails >= 5) return { ok: false, error: '관리자 PIN을 5번 틀려서 5분간 잠겼어요' };
+  if (pin_(p.apin) !== st.adminPin) { cache.put('fail_admin', String(fails + 1), 300); return { ok: false, error: '관리자 PIN이 맞지 않아요', left: 4 - fails }; }
+  cache.remove('fail_admin');
+  return null;
+}
+// 오늘 퇴근 시각(분): 근무표가 있으면 그 끝, 없으면 정규(토요일은 토요일 정규). 쉬는 날이면 null
+function endMinToday_(name, now, st, sched) {
+  const sc = sched.today[name];
+  if (sc && sc.end) return hm_(sc.end, st.end);
+  if (sched.has[name]) return null;
+  const kind = kindOf_(now, st);
+  return kind === 'holiday' ? null : kind === 'sat' ? st.satEnd : st.end;
+}
+// 퇴근 시각 + N분이 지났는데 아직 출근 상태인 사람
+function forgotOuts_(now, recs) {
+  const st = settings_();
+  if (!(st.forgotMin > 0)) return [];
+  const today = day_(now), nowM = minOfDay_(now), sched = schedules_(now), out = [];
+  staff_().forEach(s => {
+    const mine = recs.filter(r => r.name === s.name && day_(r.t) === today);
+    const last = mine[mine.length - 1];
+    if (!last || last.type !== '출근') return;
+    let end = endMinToday_(s.name, now, st, sched);
+    if (end == null) end = Math.max(st.end, minOfDay_(last.t) + 480); // 휴일 근무: 출근 + 8시간 기준
+    if (nowM >= end + st.forgotMin) out.push({ name: s.name, in: clock_(last.t), end: hhmm_(end), field: last.note === '외근' });
+  });
+  return out;
+}
+function forgotOutCheck_() {
+  const now = new Date(), list = forgotOuts_(now, recent_(800));
+  if (!list.length) return;
+  const props = PropertiesService.getScriptProperties(), key = 'FORGOT_' + day_(now);
+  const done = JSON.parse(props.getProperty(key) || '[]');
+  const fresh = list.filter(x => done.indexOf(x.name) < 0);
+  if (!fresh.length) return;
+  const st = settings_(), to = mailRecipients_(st);
+  if (to) MailApp.sendEmail({ to: to, name: (st.company || '출퇴근') + ' 근태',
+    subject: '⏰ 퇴근 기록이 없어요: ' + fresh.map(x => x.name).join(', '),
+    htmlBody: '<div style="font-family:sans-serif;font-size:14px">' + fresh.map(x => '<div><b>' + esc_(x.name) + '</b> — ' + x.in + ' 출근' + (x.field ? ' (외근)' : '') + ', 퇴근 예정 ' + x.end + '</div>').join('') +
+      '<p style="color:#666">실제로 퇴근했다면 단말기 ⚙ → 관리자 화면에서 퇴근 시각을 넣어 주세요. 이 알림은 사람마다 하루 한 번만 가요.</p></div>' });
+  props.setProperty(key, JSON.stringify(done.concat(fresh.map(x => x.name))));
+  // 지난 날 기록 지우기
+  props.getKeys().forEach(k => { if (/^FORGOT_/.test(k) && k !== key) props.deleteProperty(k); });
+}
+function adminData_(p) {
+  const bad = adminAuth_(p);
+  if (bad) return bad;
+  const now = new Date(), st = settings_(), all = recent_(5000), today = day_(now);
+  const staff = staff_();
+  return {
+    ok: true, hasPin: !!st.adminPin, today: today,
+    staff: staff.map(s => {
+      const mine = all.filter(r => r.name === s.name && day_(r.t) === today);
+      return { name: s.name, state: stateOf_(mine), recs: mine.map(r => ({ type: r.type, time: clock_(r.t), note: r.note, src: r.src })) };
+    }),
+    missing: missingOuts_(all, now),
+    forgot: forgotOuts_(now, all),
+    absent: staff.map(s => ({ name: s.name, days: absentDays_(s.name, now, all) })).filter(x => x.days.length),
+    workEnd: hhmm_(st.end)
+  };
+}
+// 관리자 고치기: in/out/undo (오늘), fixout (지난 날 퇴근 넣기), mail (지난 달 확인서 메일)
+function adminOp_(p) {
+  const bad = adminAuth_(p);
+  if (bad) return bad;
+  const op = String(p.op || '');
+  if (op === 'mail') {
+    const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1);
+    const to = sendSummaryMail_(Utilities.formatDate(d, TZ, 'yyyy-MM'), false);
+    const r = adminData_(p); r.result = { ok: !!to, msg: to ? '지난 달 요약·근무 확인서를 메일로 보냈어요' : '메일 받을 주소가 꺼져 있어요' }; return r;
+  }
+  if (['in', 'out', 'undo', 'fixout'].indexOf(op) < 0) return { ok: false, error: '알 수 없는 동작' };
+  const name = String(p.name || '').trim();
+  if (!staff_().some(s => s.name === name)) return { ok: false, error: '직원 탭에 없는 이름이에요' };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  let res;
+  try {
+    let when = new Date();
+    if ((op === 'in' || op === 'out') && /^\d{1,2}:\d{2}$/.test(String(p.time || ''))) { // 오늘 시각을 정해서
+      when = Utilities.parseDate(day_(when) + ' ' + p.time, TZ, 'yyyy-MM-dd H:mm');
+      if (when > new Date()) return { ok: false, error: '아직 오지 않은 시각이에요' };
+    }
+    res = adminCore_(name, op, '관리자', '관리자', p, when);
+  } finally { lock.releaseLock(); }
+  CacheService.getScriptCache().remove('leave_' + new Date().getFullYear());
+  const r = adminData_(p); r.result = res;
+  if (!res.ok) { r.ok = false; r.error = res.error; }
+  return r;
+}
 
 /* ---------- 얼굴 인증 데이터: 얼굴 탭 (이름 | 등록 | 특징값) ----------
  * 사진은 저장하지 않고, 단말기가 계산한 숫자(얼굴 특징값)만 저장합니다. */

@@ -141,6 +141,19 @@ input,select{font:inherit;color:var(--text)}
 /* 모달 */
 .modal{position:fixed;inset:0;background:rgba(25,35,60,.45);display:none;align-items:center;justify-content:center;z-index:10}
 .modal.open{display:flex}
+#admin{z-index:10}
+.sheet.ad{width:min(96vw,46rem);text-align:left;padding:1.1rem 1.1rem 1.4rem}
+.adh{display:flex;align-items:center;gap:.5rem;margin-bottom:.6rem}.adh h2{margin:0;font-size:1.5rem}.adh .sp{flex:1}.adh .btn{padding:.6rem .9rem;font-size:1rem}
+.ads{background:#fff;border-radius:1rem;padding:.8rem .9rem;margin:.6rem 0;box-shadow:0 2px 8px rgba(20,40,80,.06)}
+.ads h3{margin:0 0 .5rem;font-size:1.1rem}.ads h3 em{font-style:normal;font-weight:500;color:var(--muted);font-size:.85rem;margin-left:.4rem}
+.adr{display:flex;align-items:center;gap:.45rem;padding:.5rem 0;border-top:1px solid var(--line);flex-wrap:wrap;font-size:1rem}
+.adr:first-of-type{border-top:none}
+.adr b{min-width:4.5rem}.adr .rs{flex:1;min-width:8rem;color:var(--muted);font-size:.9rem}
+.adr input[type=time]{font:inherit;font-size:1rem;padding:.35rem .4rem;border-radius:.6rem;border:1px solid var(--line);background:#fff}
+.adr button{padding:.45rem .75rem;border-radius:.6rem;background:#e6ecf7;font:inherit;font-size:.95rem;font-weight:700}
+.adr button.p{background:var(--blue);color:#fff}.adr button.w{background:var(--orange2);color:var(--orange)}
+.adwarn{background:var(--orange2);color:#8a4b00;border-radius:.8rem;padding:.6rem .8rem;font-size:.95rem;margin-bottom:.4rem}
+.admsg{min-height:1.3rem;color:var(--blue);font-weight:700;margin:.3rem 0}
 /* 야간 큰 시계 */
 #nightOv{position:fixed;inset:0;background:#000;z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#9aa6bb;cursor:pointer;user-select:none}
 #nightOv.hide{display:none}
@@ -403,8 +416,16 @@ input,select{font:inherit;color:var(--text)}
       </div>
       <div id="appInfo"></div>
     </div>
+    <button type="button" class="btn ghost" id="toAdmin" style="width:100%;margin:.3rem 0">🛠 관리자 화면 (오늘 기록·퇴근 누락·미출근·확인서)</button>
     <div class="row"><button type="button" class="btn ghost" id="setCancel">닫기</button><button class="btn">저장</button></div>
   </form>
+</div>
+
+<div class="modal" id="admin">
+  <div class="sheet ad">
+    <div class="adh"><h2>🛠 관리자</h2><span class="sp"></span><button type="button" class="btn ghost" id="adSet">⚙ 단말기 설정</button><button type="button" class="btn ghost" id="adClose">닫기</button></div>
+    <div id="adBody"></div>
+  </div>
 </div>
 
 <div id="nightOv" class="hide"><div class="in"><div class="nt" id="nightT"></div><div class="nd" id="nightD"></div></div><div class="nh">화면을 누르면 출퇴근 홈으로</div></div>
@@ -482,7 +503,7 @@ function go(v){
   ['home','names','me'].forEach(function(id){ show($('#' + id), id === v); });
   bump();
 }
-function modalOpen(){ return ['#pin','#plan','#result','#loading','#settings','#choose'].some(function(s){ return $(s).classList.contains('open'); }) || !$('#face').classList.contains('hide'); }
+function modalOpen(){ return ['#pin','#plan','#result','#loading','#settings','#choose','#admin'].some(function(s){ return $(s).classList.contains('open'); }) || !$('#face').classList.contains('hide'); }
 // 홈이 아닌 화면은 손을 안 대면 홈으로 (내 화면 60초, 이름 고르기 40초)
 function bump(){ idleLeft = view === 'me' ? 60 : 40; }
 setInterval(function(){
@@ -509,6 +530,11 @@ var lastTouch = Date.now(), nightOn = false, nightLoaded = false;
 document.addEventListener('pointerdown', function(){ lastTouch = Date.now(); }, true);
 function inNightHours(h){ var a = +cfg.nightS, b = +cfg.nightE; return a === b ? false : a < b ? h >= a && h < b : h >= a || h < b; }
 function nightCheck(d){
+  // 관리자 화면·설정은 3분 동안 손대지 않으면 닫음
+  if (Date.now() - lastTouch > 180e3) {
+    if ($('#admin').classList.contains('open')) closeAdmin();
+    if ($('#settings').classList.contains('open')) $('#settings').className = 'modal';
+  }
   var want = !!cfg.night && nightLoaded && inNightHours(d.getHours()) && !staff.some(function(s){ return s.state === 'in'; }) &&
     Date.now() - lastTouch > 60e3 && !modalOpen();
   if (want !== nightOn) {
@@ -535,6 +561,7 @@ function load(){
     if (!j.ok) throw new Error(j.error || '오류');
     staff = j.staff || []; recent = j.recent || []; company = j.company || ''; nightLoaded = true;
     if (j.workStart) workStart = j.workStart; if (j.workEnd) workEnd = j.workEnd;
+    adminLock = !!j.adminLock;
     var nb = $('#notice'), ns = j.notices || [];
     nb.innerHTML = ns.map(function(t){ return '<div>📢 ' + esc(t) + '</div>'; }).join('');
     show(nb, ns.length > 0);
@@ -568,7 +595,7 @@ $('#who').addEventListener('click', function(ev){
 function byName(n){ return staff.filter(function(s){ return s.name === n; })[0] || (n ? { name:n, state:'none' } : null); }
 
 /* ---------- 이름 고르기 ---------- */
-var mode = 'punch', pmode = 'in', workStart = 540, workEnd = 1080;
+var mode = 'punch', pmode = 'in', workStart = 540, workEnd = 1080, adminLock = false, adminPinV = '';
 var GUIDE = { in:'이름을 누르면 출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>', out:'이름을 누르면 출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>', early:'이름을 누르면 <b>조퇴</b>로 기록해요' };
 // 기본 탭: 근무 시간 절반 전엔 출근, 그 뒤엔 퇴근
 // 기본 탭: 아직 출근 안 한 사람이 있으면 출근, 출근할 사람이 모두 근무 중이면 퇴근 (이름을 누르면 그 사람 상태대로 다시 바뀜)
@@ -657,6 +684,7 @@ function taskLabel(s, t){
   if (t.kind === 'unreserve') return '예약 취소';
   if (t.kind === 'faceSet') return '얼굴 등록';
   if (t.kind === 'faceDel') return '얼굴 지우기';
+  if (t.kind === 'admin') return '관리자 PIN';
   return '';
 }
 function askAuth(s, t){
@@ -666,7 +694,7 @@ function askAuth(s, t){
   hint(taskLabel(s, t) + ' · PIN 4자리를 입력하세요');
   $('#pad').className = '';
   // 얼굴 등록·삭제는 PIN으로만
-  show($('#authSeg'), !!cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel');
+  show($('#authSeg'), !!cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel' && t.kind !== 'admin');
   $('#pin').className = 'modal open';
   bumpPin();
 }
@@ -730,6 +758,7 @@ function runTask(s, t, cred, fast){
   else if (t.kind === 'unreserve') p = api(Object.assign({ action:'unreserve', id:t.id }, base));
   else if (t.kind === 'faceSet') p = apiPost(Object.assign({ action:'faceSet', d:t.d }, base));
   else if (t.kind === 'faceDel') p = api(Object.assign({ action:'faceDel' }, base));
+  else if (t.kind === 'admin') p = api({ action:'adminData', apin:cred.pin || '' });
   p.then(function(j){
     loading(false);
     if (!j.ok) {
@@ -740,6 +769,7 @@ function runTask(s, t, cred, fast){
     }
     if (viaPin) closePin();
     if (t.kind === 'auth') meCred = cred.pin ? { pin:cred.pin } : { face:'1' };
+    if (t.kind === 'admin') adminPinV = cred.pin || '';
     afterTask(s, t, j);
   }).catch(function(){
     loading(false);
@@ -765,6 +795,7 @@ function fastPunch(s, t, cred){
   if (cred.pin) q.pin = cred.pin; else q.face = '1';
   api(q).then(function(j){
     if (!j.ok) { closeResult(false); showFail('기록하지 못했어요 · ' + (j.error || '오류')); load(); return; }
+    if (j.type && j.type !== pre.type) { closeResult(false); showFail(pre.type + ' 기록이 되지 않았어요 · 지금 ' + j.type + ' 상태예요. 다시 해 주세요'); load(); return; }
     j.face = pre.face; fillResult(j, op);
     load(); if (inMe) refreshMe();
   }).catch(function(){ closeResult(false); showFail('네트워크 오류로 기록하지 못했어요 · 다시 해 주세요'); load(); });
@@ -782,6 +813,7 @@ function showFail(msg){
   resHome = false; startResultTimer(6);
 }
 function afterTask(s, t, j){
+  if (t.kind === 'admin') { openAdmin(j); return; }
   if (t.kind === 'auth') { openMe(j); return; }
   if (t.kind === 'punch') {
     if (j.undone) showResultSimple('↩', '기록 취소', '', '<b>' + esc(s.name) + '</b>님 마지막 기록(' + esc(String(j.undone).split(' ')[0]) + ')을 지웠어요');
@@ -1255,7 +1287,11 @@ function beep(freq, len){
 }
 
 /* ---------- 설정: ⚙를 누르면 바로 ---------- */
-$('#gear').onclick = function(){ openSettings(); };
+// ⚙: 관리자 PIN이 정해져 있으면 PIN 확인 후 관리자 화면, 아니면 바로 (처음 설정 전에도 바로)
+$('#gear').onclick = function(){
+  if (!cfg.scriptUrl || !cfg.key || !adminLock) { adminPinV = ''; openSettings(); return; }
+  askAuth({ name:'관리자' }, { kind:'admin' });
+};
 var form = $('#setForm');
 function openSettings(){
   form.scriptUrl.value = cfg.scriptUrl; form.key.value = cfg.key; form.device.value = cfg.device; form.dashUrl.value = cfg.dashUrl || '';
@@ -1292,6 +1328,61 @@ function runPendAct(){
   var s = byName(a.who); if (!s || !OPNAME.hasOwnProperty(a.op)) return;
   askAuth(s, { kind:'punch', op:a.op });
 }
+
+/* ---------- 관리자 화면 ---------- */
+var adData = null;
+function openAdmin(j){ adData = j; $('#settings').className = 'modal'; renderAdmin(''); $('#admin').className = 'modal open'; }
+function closeAdmin(){ $('#admin').className = 'modal'; adData = null; }
+$('#adClose').onclick = closeAdmin;
+$('#adSet').onclick = function(){ closeAdmin(); openSettings(); };
+$('#toAdmin').onclick = function(){
+  loading(true, '관리자 화면 여는 중…');
+  api({ action:'adminData', apin:adminPinV }).then(function(j){ loading(false); if (!j.ok) return showFail(j.error || '열 수 없어요'); openAdmin(j); })
+    .catch(function(){ loading(false); showFail('네트워크 오류'); });
+};
+var TYPE_ICON = { '출근':'☀️', '퇴근':'🌙', '휴가':'🌴' };
+function renderAdmin(msg){
+  var j = adData, h = '';
+  if (!j.hasPin) h += '<div class="adwarn">⚠ 관리자 PIN이 없어서 누구나 ⚙로 이 화면을 열 수 있어요. 구글 시트 <b>설정</b> 탭 「관리자 PIN」에 숫자 4자리를 넣어 주세요.</div>';
+  h += '<div class="admsg" id="adMsg">' + esc(msg || '') + '</div>';
+  if ((j.forgot || []).length) h += '<div class="ads"><h3>⏰ 퇴근을 안 찍은 사람<em>실제 퇴근 시각을 넣고 퇴근</em></h3>' + j.forgot.map(function(x){
+    return '<div class="adr"><b>' + esc(x.name) + '</b><span class="rs">' + esc(x.in) + ' 출근' + (x.field ? ' (외근)' : '') + ' · 퇴근 예정 ' + esc(x.end) + '</span>' +
+      '<input type="time" value="' + esc(x.end) + '" data-tm="f' + esc(x.name) + '"><button type="button" class="p" data-ad="out" data-n="' + esc(x.name) + '" data-t="f' + esc(x.name) + '">퇴근 넣기</button></div>';
+  }).join('') + '</div>';
+  if ((j.missing || []).length) h += '<div class="ads"><h3>⚠ 지난 날 퇴근 누락<em>퇴근 시각을 넣고 고치기</em></h3>' + j.missing.map(function(x, i){
+    return '<div class="adr"><b>' + esc(x.name) + '</b><span class="rs">' + esc(x.date.slice(5).replace('-', '/')) + '(' + esc(x.wd) + ') ' + esc(x.in) + ' 출근</span>' +
+      '<input type="time" value="' + esc(j.workEnd || '18:00') + '" data-tm="m' + i + '"><button type="button" class="p" data-ad="fixout" data-n="' + esc(x.name) + '" data-d="' + esc(x.date) + '" data-t="m' + i + '">고치기</button></div>';
+  }).join('') + '</div>';
+  h += '<div class="ads"><h3>📋 오늘 기록<em>시각을 비우면 지금 시각</em></h3>' + (j.staff || []).map(function(x){
+    var rs = x.recs.length ? x.recs.map(function(r){ return (TYPE_ICON[r.type] || '') + r.time + ' ' + r.type + (r.note && r.note !== '대시보드' ? '(' + r.note + ')' : '') + (r.src ? ' · ' + r.src : ''); }).join('<br>') : '기록 없음';
+    var on = x.state === 'in' || x.state === 'field';
+    return '<div class="adr"><b>' + esc(x.name) + '</b><span class="rs">' + rs + '</span>' +
+      '<input type="time" data-tm="t' + esc(x.name) + '">' +
+      (on ? '<button type="button" class="p" data-ad="out" data-n="' + esc(x.name) + '" data-t="t' + esc(x.name) + '">퇴근</button>'
+          : '<button type="button" class="p" data-ad="in" data-n="' + esc(x.name) + '" data-t="t' + esc(x.name) + '">출근</button>') +
+      (x.recs.length ? '<button type="button" class="w" data-ad="undo" data-n="' + esc(x.name) + '">↩ 마지막 취소</button>' : '') + '</div>';
+  }).join('') + '</div>';
+  if ((j.absent || []).length) h += '<div class="ads"><h3>🚫 이번 달 미출근<em>사유는 본인이 내 근무에서 적어요</em></h3>' + j.absent.map(function(x){
+    return '<div class="adr"><b>' + esc(x.name) + '</b><span class="rs">' + x.days.map(function(d){ return esc(d.d.slice(5).replace('-', '/')) + '(' + esc(d.wd) + ') ' + (d.reason ? '— ' + esc(d.reason) : '<span style="color:var(--red)">사유 없음</span>'); }).join('<br>') + '</span></div>';
+  }).join('') + '</div>';
+  h += '<div class="ads"><h3>📄 근무 확인서</h3><div class="adr"><span class="rs">지난 달 근태 요약과 사람별 근무 확인서(PDF)를 요약 메일 주소로 보내요</span><button type="button" class="p" data-ad="mail">메일로 보내기</button></div></div>';
+  $('#adBody').innerHTML = h;
+}
+$('#adBody').addEventListener('click', function(ev){
+  var b = ev.target.closest('[data-ad]'); if (!b || b.disabled) return;
+  var op = b.getAttribute('data-ad'), name = b.getAttribute('data-n') || '', tk = b.getAttribute('data-t');
+  if (op === 'undo' && !b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = '한 번 더 누르면 취소'; setTimeout(function(){ if (b.isConnected) { b.classList.remove('arm'); b.textContent = '↩ 마지막 취소'; } }, 3000); return; }
+  var q = { action:'adminOp', apin:adminPinV, op:op, name:name };
+  if (tk) { var inp = $('#adBody').querySelector('[data-tm="' + tk + '"]'); if (inp && inp.value) q.time = inp.value; }
+  if (op === 'fixout') { q.date = b.getAttribute('data-d'); if (!q.time) return; }
+  b.disabled = true; $('#adMsg').textContent = '처리 중…';
+  api(q).then(function(j){
+    if (j.staff) adData = j;
+    var r = j.result || {};
+    renderAdmin(!j.ok ? '⚠ ' + (j.error || '처리 실패') : r.msg ? r.msg : '✅ ' + name + ' ' + (r.undone ? '마지막 기록 취소' : (r.type || '') + ' ' + (r.time || '')));
+    load();
+  }).catch(function(){ b.disabled = false; $('#adMsg').textContent = '⚠ 네트워크 오류'; });
+});
 
 /* ---------- 주기 작업 ---------- */
 load().then(runPendAct);
