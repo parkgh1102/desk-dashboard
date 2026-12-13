@@ -119,9 +119,17 @@ function staff_() {
   return sh.getRange(2, 1, n - 1, 7).getValues()
     .filter(r => String(r[0]).trim() && r[3] !== false)
     .map(r => {
-      const hire = r[6] instanceof Date ? day_(r[6]) : /^\d{4}-\d{1,2}-\d{1,2}$/.test(String(r[6]).trim()) ? String(r[6]).trim() : '';
+      const hire = hireDay_(r[6]);
       return { name: String(r[0]).trim(), pin: pin_(r[1]), wage: +r[2] || 0, leave: r[4] === '' ? null : +r[4] || 0, bday: md_(r[5]), hire: hire };
     });
+}
+
+// 입사일 칸 → 'yyyy-MM-dd' (날짜, 20260101, 2026-01-01, 2026.1.1, 2026/01/01 모두)
+function hireDay_(v) {
+  if (v instanceof Date) return day_(v);
+  const m = String(v == null ? '' : v).trim().match(/^(\d{4})(?:[-./\s]*)(\d{1,2})(?:[-./\s]*)(\d{1,2})\.?$/);
+  if (!m || +m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[3] > 31) return '';
+  return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
 }
 
 // 생일 칸 → 'MM-dd' (시트가 날짜로 바꾼 값, '3/15', '03-15', '1990-03-15' 모두)
