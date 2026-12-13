@@ -151,10 +151,11 @@ public class MainActivity extends Activity {
         if (tts != null) { try { tts.shutdown(); } catch (Exception e) {} }
         ttsState = "init";
         tts = new TextToSpeech(this, st -> {
-            if (st != TextToSpeech.SUCCESS) { ttsState = "no-engine"; ttsReady = false; return; }
+            if (st != TextToSpeech.SUCCESS) { ttsState = "no-engine"; ttsReady = false; android.util.Log.i("Kiosk", "tts init fail " + st); return; }
             int r = tts.setLanguage(Locale.KOREAN);
             if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) { ttsState = "no-korean"; ttsReady = true; }
             else { ttsState = "ok"; ttsReady = true; }
+            android.util.Log.i("Kiosk", "tts " + ttsState + " engine=" + tts.getDefaultEngine() + " lang=" + r);
         });
         ui.postDelayed(() -> { if ("init".equals(ttsState)) ttsState = "no-engine"; }, 8000);
     }
