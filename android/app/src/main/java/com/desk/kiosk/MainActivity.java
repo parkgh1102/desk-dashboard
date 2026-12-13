@@ -1,0 +1,277 @@
+package com.desk.kiosk;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.http.SslError;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.SslErrorHandler;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.EditText;
+import android.widget.Toast;
+
+import java.util.Locale;
+
+/**
+ * 출퇴근 단말기 전용 앱: 전체 화면 웹뷰로 출퇴근 페이지를 띄움.
+ * - 화면 항상 켜짐, 상태바·내비게이션바 숨김, 기본 홈 앱으로 지정 가능
+ * - 왼쪽 위 모서리를 3초 안에 5번 누르면 관리 메뉴 (주소 바꾸기·업데이트·안드로이드 설정·종료)
+ * - 웹 페이지에서 window.Kiosk (음성·밝기·업데이트) 와 window.fully(Fully Kiosk 호환) 사용 가능
+ */
+public class MainActivity extends Activity {
+    static final String DEFAULT_URL = "https://parkgh1102.github.io/desk-dashboard/attendance/";
+    static final String PREFS = "kiosk";
+
+    WebView web;
+    TextToSpeech tts;
+    boolean ttsReady = false;
+    final Handler ui = new Handler(Looper.getMainLooper());
+    boolean showingError = false;
+    int cornerTaps = 0;
+    long cornerFirst = 0;
+
+    SharedPreferences prefs() { return getSharedPreferences(PREFS, MODE_PRIVATE); }
+    String homeUrl() { return prefs().getString("url", DEFAULT_URL); }
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+
+        web = new WebView(this);
+        web.setBackgroundColor(Color.parseColor("#E4EDFC"));
+        setContentView(web);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        if (Build.VERSION.SDK_INT >= 21) s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        s.setUserAgentString(s.getUserAgentString() + " DeskKiosk/" + BuildConfig.VERSION_NAME);
+
+        web.addJavascriptInterface(new Bridge(), "Kiosk");
+        web.setWebViewClient(new Client());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest req) {
+                // 사람 감지용 전면 카메라: 우리 페이지에만 허용
+                ui.post(() -> {
+                    String host = req.getOrigin() != null ? req.getOrigin().getHost() : "";
+                    if (host != null && host.endsWith("github.io")) req.grant(req.getResources()); else req.deny();
+                });
+            }
+        });
+
+        tts = new TextToSpeech(this, st -> {
+            if (st == TextToSpeech.SUCCESS) { tts.setLanguage(Locale.KOREAN); ttsReady = true; }
+        });
+
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
+        }
+
+        setupDeviceOwner();
+        web.loadUrl(homeUrl());
+        Updater.scheduleCheck(this, false);
+    }
+
+    /** 기기 소유자(adb로 한 번 지정)일 때: 홈 앱 고정, 충전 중 화면 유지 */
+    void setupDeviceOwner() {
+        DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+        if (dpm == null || !dpm.isDeviceOwnerApp(getPackageName())) return;
+        ComponentName admin = new ComponentName(this, AdminReceiver.class);
+        try {
+            IntentFilter f = new IntentFilter(Intent.ACTION_MAIN);
+            f.addCategory(Intent.CATEGORY_HOME);
+            f.addCategory(Intent.CATEGORY_DEFAULT);
+            dpm.addPersistentPreferredActivity(admin, f, new ComponentName(this, MainActivity.class));
+        } catch (Exception ignored) { }
+        try {
+            dpm.setGlobalSetting(admin, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, "7");
+        } catch (Exception ignored) { }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        hideBars();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideBars();
+    }
+
+    void hideBars() {
+        web.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+    }
+
+    /** 왼쪽 위 모서리 5번 → 관리 메뉴 */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            float edge = 90 * getResources().getDisplayMetrics().density;
+            if (ev.getX() < edge && ev.getY() < edge) {
+                long now = System.currentTimeMillis();
+                if (now - cornerFirst > 3000) { cornerFirst = now; cornerTaps = 0; }
+                if (++cornerTaps >= 5) { cornerTaps = 0; showAdminMenu(); }
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    void showAdminMenu() {
+        String[] items = {"새로고침", "처음 화면(출퇴근)으로", "주소 바꾸기", "앱 업데이트 확인", "안드로이드 설정 열기", "기본 홈 앱 고르기", "앱 끝내기"};
+        new AlertDialog.Builder(this)
+                .setTitle("키오스크 관리 · v" + BuildConfig.VERSION_NAME)
+                .setItems(items, (d, i) -> {
+                    switch (i) {
+                        case 0: web.reload(); break;
+                        case 1: web.loadUrl(homeUrl()); break;
+                        case 2: askUrl(); break;
+                        case 3: Updater.check(this, true); break;
+                        case 4: openSystemSettings(); break;
+                        case 5: startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); break;
+                        case 6: finishAndRemoveTask(); break;
+                    }
+                }).show();
+    }
+
+    void askUrl() {
+        final EditText in = new EditText(this);
+        in.setText(homeUrl());
+        new AlertDialog.Builder(this).setTitle("처음 열 주소").setView(in)
+                .setNeutralButton("기본값", (d, w) -> { prefs().edit().remove("url").apply(); web.loadUrl(homeUrl()); })
+                .setNegativeButton("취소", null)
+                .setPositiveButton("저장", (d, w) -> {
+                    String u = in.getText().toString().trim();
+                    if (u.startsWith("http")) { prefs().edit().putString("url", u).apply(); web.loadUrl(u); }
+                }).show();
+    }
+
+    void openSystemSettings() {
+        Intent i = new Intent(Settings.ACTION_SETTINGS);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(i);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web.canGoBack()) web.goBack(); // 앱이 닫히지 않게 뒤로가기는 페이지 안에서만
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (tts != null) tts.shutdown();
+        super.onDestroy();
+    }
+
+    /* ---------- 웹뷰 ---------- */
+    class Client extends WebViewClient {
+        @Override
+        public void onPageFinished(WebView v, String url) {
+            if (showingError) return;
+            // Fully Kiosk 대신 이 앱이 같은 기능을 제공 (대시보드 코드 그대로 사용)
+            v.evaluateJavascript("if(!window.fully){window.fully={" +
+                    "textToSpeech:function(t){Kiosk.speak(String(t))}," +
+                    "stopTextToSpeech:function(){Kiosk.stopSpeak()}," +
+                    "setScreenBrightness:function(b){Kiosk.setBrightness(+b)}," +
+                    "getScreenBrightness:function(){return Kiosk.getBrightness()}," +
+                    "bind:function(){}};}", null);
+        }
+
+        @Override
+        public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
+            if (req.isForMainFrame()) showOffline(String.valueOf(err.getDescription()));
+        }
+
+        @Override
+        public void onReceivedSslError(WebView v, SslErrorHandler h, SslError e) {
+            h.cancel(); // 인증서 오류는 열지 않음 (기기 시계가 틀리면 생길 수 있음)
+            showOffline("보안 연결 오류 · 기기 날짜·시간을 확인하세요");
+        }
+    }
+
+    void showOffline(String why) {
+        showingError = true;
+        String html = "<html><body style='margin:0;height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;" +
+                "background:#e4edfc;font-family:sans-serif;color:#1b2333;text-align:center'>" +
+                "<div style='font-size:64px'>📡</div><h2>인터넷 연결을 기다리는 중</h2>" +
+                "<p style='color:#5d6a80'>" + why.replace("<", "") + "</p><p style='color:#8a95a8'>20초 뒤 다시 시도해요</p></body></html>";
+        web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
+        ui.removeCallbacksAndMessages(null);
+        ui.postDelayed(() -> { showingError = false; web.loadUrl(homeUrl()); }, 20000);
+    }
+
+    /* ---------- 웹 페이지에서 부르는 기능 (window.Kiosk) ---------- */
+    class Bridge {
+        @JavascriptInterface public String version() { return BuildConfig.VERSION_NAME; }
+        @JavascriptInterface public int versionCode() { return BuildConfig.VERSION_CODE; }
+
+        @JavascriptInterface public void speak(String t) {
+            if (ttsReady && t != null) tts.speak(t, TextToSpeech.QUEUE_FLUSH, null, "k" + System.currentTimeMillis());
+        }
+
+        @JavascriptInterface public void stopSpeak() { if (ttsReady) tts.stop(); }
+
+        /** 0~255, 음수면 시스템 설정 따름 */
+        @JavascriptInterface public void setBrightness(final int v) {
+            ui.post(() -> {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.screenBrightness = v < 0 ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE : Math.max(0.01f, Math.min(1f, v / 255f));
+                getWindow().setAttributes(lp);
+            });
+        }
+
+        @JavascriptInterface public int getBrightness() {
+            float b = getWindow().getAttributes().screenBrightness;
+            return b < 0 ? 128 : Math.round(b * 255);
+        }
+
+        @JavascriptInterface public void checkUpdate(final boolean manual) { ui.post(() -> Updater.check(MainActivity.this, manual)); }
+
+        @JavascriptInterface public void openSystemSettings() { ui.post(MainActivity.this::openSystemSettings); }
+
+        @JavascriptInterface public void reload() { ui.post(() -> web.reload()); }
+
+        @JavascriptInterface public void toast(final String t) { ui.post(() -> Toast.makeText(MainActivity.this, t, Toast.LENGTH_SHORT).show()); }
+    }
+}

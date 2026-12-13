@@ -41,8 +41,6 @@ const PARCEL_DAILY_MAX = 9;
 
 // (선택) 주유소 최저가: 오피넷 무료 API 키 (www.opinet.co.kr → 유가정보 API 신청)
 const OPINET_KEY = '';
-// (선택) 사진 액자: 구글 드라이브에서 이 이름의 폴더에 넣은 사진을 보여줌 (없으면 처음 요청 때 만들어짐)
-const PHOTO_FOLDER = '대시보드 사진';
 
 function doGet(e) {
   const p = (e && e.parameter) || {};
@@ -61,7 +59,6 @@ function doGet(e) {
     if (p.action === 'month') return json_(month_(p));
     if (p.action === 'route') return json_(route_(p));
     if (p.action === 'call') return json_(call_(p));
-    if (p.action === 'photo') return json_(photo_(p));
     if (p.action === 'oil') return json_(oil_(p));
     return json_(calendar_());
   } catch (err) {
@@ -218,38 +215,6 @@ function call_(p) {
   return { ok: true, via: via, kakaoError: err ? err.slice(0, 120) : '' };
 }
 
-/* ---------- 사진 액자: 드라이브 폴더 사진을 1024px로 줄여 보냄 ---------- */
-function photoIds_() {
-  const cache = CacheService.getScriptCache(), hit = cache.get('photo_ids');
-  if (hit) return JSON.parse(hit);
-  const it = DriveApp.getFoldersByName(PHOTO_FOLDER);
-  if (!it.hasNext()) { DriveApp.createFolder(PHOTO_FOLDER); return { created: true, ids: [] }; }
-  const folder = it.next(), ids = [], files = folder.getFiles();
-  while (files.hasNext() && ids.length < 300) { const f = files.next(); if (/^image\//.test(f.getMimeType())) ids.push(f.getId()); }
-  const out = { ids: ids };
-  cache.put('photo_ids', JSON.stringify(out), 1800);
-  return out;
-}
-function photo_(p) {
-  const list = photoIds_();
-  if (list.created) return { ok: false, error: '구글 드라이브에 "' + PHOTO_FOLDER + '" 폴더를 만들었어요. 사진을 넣어 주세요' };
-  if (!list.ids.length) return { ok: false, error: '"' + PHOTO_FOLDER + '" 폴더에 사진이 없어요' };
-  const i = Math.abs(parseInt(p.i, 10) || 0) % list.ids.length, id = list.ids[i];
-  const tok = ScriptApp.getOAuthToken();
-  const meta = JSON.parse(UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id + '?fields=name,thumbnailLink,createdTime,imageMediaMetadata(time)',
-    { headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true }).getContentText());
-  let blob = null;
-  if (meta.thumbnailLink) {
-    const r = UrlFetchApp.fetch(meta.thumbnailLink.replace(/=s\d+$/, '=s1024'), { headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true });
-    if (r.getResponseCode() === 200) blob = r.getBlob();
-  }
-  if (!blob) { const f = DriveApp.getFileById(id); if (f.getSize() < 1500000) blob = f.getBlob(); }
-  if (!blob) return { ok: false, n: list.ids.length, i: i, error: '사진을 줄이지 못했어요 (건너뜀)' };
-  const taken = meta.imageMediaMetadata && meta.imageMediaMetadata.time; // '2024:05:03 12:00:00'
-  return { ok: true, n: list.ids.length, i: i, name: meta.name || '', date: taken ? taken.slice(0, 10).replace(/:/g, '.') : String(meta.createdTime || '').slice(0, 10).replace(/-/g, '.'),
-    img: 'data:' + (blob.getContentType() || 'image/jpeg') + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
-}
-
 /* ---------- 주유소 최저가 (오피넷) ---------- */
 const OIL_BRAND = { SKE: 'SK', GSC: 'GS', HDO: 'HD현대', SOL: 'S-OIL', RTE: '알뜰', RTX: '알뜰(고속)', NHO: '농협', ETC: '자가', E1G: 'E1', SKG: 'SK가스' };
 function opinet_(path, q) {
@@ -296,10 +261,8 @@ function oil_(p) {
   return out;
 }
 
-// 처음 한 번 편집기에서 실행: 사진 폴더 준비 + 메일 권한 허용 + 호출 알림 시험 발송
+// 처음 한 번 편집기에서 실행: 메일 권한 허용 + 호출 알림 시험 발송
 function setupExtras() {
-  const ph = photoIds_();
-  Logger.log(ph.created ? '드라이브에 "' + PHOTO_FOLDER + '" 폴더를 만들었어요' : '사진 ' + ph.ids.length + '장 확인');
   CacheService.getScriptCache().remove('call_cool');
   const r = call_({ status: '시험 발송' });
   Logger.log('호출 알림 시험: ' + JSON.stringify(r));

@@ -170,7 +170,7 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 .chipb.arm{background:var(--bad);border-color:var(--bad);color:#fff}
 .ovbody{flex:1;overflow-y:auto;min-height:0}
 
-/* 사무실 · 습관 */
+/* 사무실 */
 .ofl{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.5rem}
 .ofp{font-size:.95rem;padding:.35rem .8rem .35rem .4rem;border-radius:99px;background:var(--panel2);color:var(--dim);white-space:nowrap;border:1px solid transparent;display:inline-flex;align-items:center;gap:.35rem;min-height:2.4rem;font-family:inherit}
 .ofp .ofd{font-style:normal;display:inline-flex;align-items:center;justify-content:center;width:1.8rem;height:1.8rem;border-radius:50%;background:rgba(127,127,127,.15);font-size:1rem}
@@ -187,12 +187,6 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 .ofp.in{background:rgba(62,207,142,.15);color:var(--good)}
 .ofp.in b{color:var(--text)}
 .ofp.out{background:rgba(76,141,255,.12);color:var(--accent)}
-.hbl{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.5rem}
-.hb{display:flex;align-items:center;gap:.45rem;background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:.5rem .8rem;font-size:1rem;font-weight:700;color:var(--text);min-height:2.8rem;touch-action:manipulation}
-.hb .hc{font-size:.85rem;color:var(--muted);font-variant-numeric:tabular-nums}
-.hb.ok{background:rgba(62,207,142,.18);border-color:var(--good)}
-.hb.ok .hc{color:var(--good)}
-.hb .st{font-size:.78rem;color:var(--warn)}
 
 /* 월간 달력 */
 .mcg{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;padding:.4rem;flex:none}
@@ -227,7 +221,7 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 #wfInfo{font-size:1.3rem;font-weight:700}
 #wfInfo span{display:block;font-size:1rem;color:var(--muted);font-weight:500;margin-top:.3rem}
 
-/* 사무실 알림 · 점심 · 메모 · 액자 · 주유 */
+/* 사무실 알림 · 점심 · 메모 · 주유 */
 #wkBox+#ofBox{margin-top:.9rem;padding-top:.8rem;border-top:1px solid var(--line)}
 .ofal{display:flex;align-items:center;gap:.5rem;font-size:.95rem;padding:.45rem .7rem;border-radius:12px;background:rgba(245,185,74,.12);margin-bottom:.4rem;color:var(--text)}
 .ofal.bad{background:rgba(255,107,107,.13)}
@@ -247,12 +241,6 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 .mmtools{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;padding:.5rem .8rem;border-bottom:1px solid var(--line)}
 .mmtools .sw{width:2.2rem;height:2.2rem;border-radius:50%;border:3px solid transparent;flex:none}
 .mmtools .sw.on{border-color:var(--accent)}
-#pf{position:fixed;inset:0;z-index:16;background:#000;display:flex;align-items:center;justify-content:center}
-#pfImg{max-width:100%;max-height:100%;object-fit:contain;transition:opacity 1.2s}
-#pfCap{position:absolute;left:1rem;bottom:1rem;color:rgba(255,255,255,.75);font-size:1.1rem;text-shadow:0 1px 4px #000}
-#pfClock{position:absolute;right:1.2rem;bottom:.8rem;color:rgba(255,255,255,.85);font-size:2.6rem;font-weight:300;text-shadow:0 2px 8px #000;font-variant-numeric:tabular-nums}
-#nPhoto{position:absolute;inset:0;background-size:cover;background-position:center;opacity:0;transition:opacity 2s;pointer-events:none}
-#night.clock #nPhoto.on{opacity:.32}
 #night.clock #nClock{z-index:1}
 .oilr{display:flex;align-items:baseline;gap:.6rem;padding:.45rem 0;border-bottom:1px solid var(--line)}
 .oilr:last-child{border-bottom:none}
@@ -455,7 +443,6 @@ body.portrait #clock{flex:none}
         <button type="button" data-q="cal">🗓 달력</button>
         <button type="button" data-q="report">📊 리포트</button>
         <button type="button" data-q="memo">✏️ 메모</button>
-        <button type="button" data-q="photo">🖼 액자</button>
         <button type="button" data-q="wifi" class="hide" id="qWifi">📶 Wi-Fi</button>
       </div>
     </section>
@@ -509,11 +496,6 @@ body.portrait #clock{flex:none}
       <div id="oilList"></div>
     </section>
 
-    <section class="card hide" id="habit">
-      <div class="label">습관 <span id="hbInfo"></span><span class="sp"></span><span style="font-weight:400;color:var(--dim)">길게 누르면 −1</span></div>
-      <div class="hbl" id="hbList"></div>
-    </section>
-
     <section class="card" id="transit">
       <div class="label">교통<span class="sp"></span><span id="tUpd"></span></div>
       <div id="tBody"></div>
@@ -551,7 +533,7 @@ body.portrait #clock{flex:none}
   </div>
 </div>
 
-<div id="night" title="탭하면 1분간 대시보드 보기"><div id="nPhoto"></div><div id="nClock"><div id="nTime"></div><div id="nDate"></div><div id="nInfo"></div></div></div>
+<div id="night" title="탭하면 1분간 대시보드 보기"><div id="nClock"><div id="nTime"></div><div id="nDate"></div><div id="nInfo"></div></div></div>
 
 <div id="meet" class="hide" title="탭하면 닫기"></div>
 
@@ -633,7 +615,6 @@ body.portrait #clock{flex:none}
   <canvas id="mmCv"></canvas>
 </div>
 
-<div id="pf" class="hide"><img id="pfImg" alt=""><div id="pfCap"></div><div id="pfClock"></div></div>
 
 <div id="tp" class="ovl hide">
   <div class="ovh"><div class="t"><b>⏱ 타이머</b><span>여러 개를 동시에 돌릴 수 있어요. 시계 아래에 남은 시간이 보여요.</span></div><button class="iconbtn" data-close="tp">✕</button></div>
@@ -690,7 +671,6 @@ body.portrait #clock{flex:none}
       <label class="chk"><input type="checkbox" name="c_office"> 사무실 출근 현황</label>
       <label class="chk"><input type="checkbox" name="c_lunch"> 점심 추천</label>
       <label class="chk"><input type="checkbox" name="c_memo"> 메모판</label>
-      <label class="chk"><input type="checkbox" name="c_habit"> 습관</label>
     </div>
     <div class="row">
       <label>버스 정류장 번호 (5자리, 서울·경기)<input type="text" name="bus" placeholder="예: 23285 · 경기 정류장이 겹치면 '경기 23285'"></label>
@@ -748,15 +728,11 @@ body.portrait #clock{flex:none}
       <label>통화 (쉼표로)<input type="text" name="fxList" placeholder="USD, JPY, EUR"></label>
     </div>
     <div class="row">
-      <label class="chk"><input type="checkbox" name="photoNight"> 야간 시계 뒤에 사진 (드라이브 '대시보드 사진' 폴더)</label>
-      <label>사진 바꾸는 간격 (분)<input type="number" min="1" max="60" name="photoMin"></label>
-    </div>
-    <div class="row">
       <label>주유소 지역 (비우면 숨김)<input type="text" name="oilArea" placeholder="예: 서울 강남구, 경기 수원시"></label>
       <label>유종<select name="oilProd"><option value="B027">휘발유</option><option value="D047">경유</option><option value="B034">고급휘발유</option><option value="K015">LPG</option></select></label>
     </div>
     <div class="row">
-      <label>습관 (쉼표로, 횟수는 *숫자)<input type="text" name="habits" placeholder="물 마시기*8, 운동, 영양제"></label>
+      
     </div>
     <div class="row">
       <label>Wi-Fi 이름 (손님용 QR)<input type="text" name="wifiSsid" placeholder="비우면 Wi-Fi 버튼 숨김"></label>
@@ -823,16 +799,16 @@ var store = {
 /* ---------- 설정 ---------- */
 function defMode(isWork){
   return { place:'서울', lat:37.5665, lon:126.9780,
-    cards:{ weather:true, work:isWork, transit:true, agenda:true, todo:true, parcel:true, office:isWork, habit:true, lunch:isWork, memo:true },
+    cards:{ weather:true, work:isWork, transit:true, agenda:true, todo:true, parcel:true, office:isWork, lunch:isWork, memo:true },
     bus:'', subway:'', tStart:isWork ? 17 : 7, tEnd:isWork ? 20 : 10, ip:'' };
 }
 var DEFAULTS = { scriptUrl:'', key:'', nightOn:true, nightStart:22, nightEnd:7, showSec:true,
   workStart:'09:00', workEnd:'18:00', lunchStart:'12:00', lunchEnd:'13:00', focusMin:25, breakMin:5, mode:'work',
   alertMin:5, autoMode:false, newsOn:true, newsQuery:'',
   nightClock:true, nightOffWork:false, attName:'', fxOn:true, fxList:'USD,JPY,EUR', lunchMenu:'',
-  habits:'', wifiSsid:'', wifiPass:'', wifiShowPass:true,
+  wifiSsid:'', wifiPass:'', wifiShowPass:true,
   presenceOn:false, awayMin:10, voiceOn:false, briefAuto:true, briefFrom:6, briefTo:11,
-  lunchCuisines:'', lunchOnlyMine:false, photoNight:false, photoMin:1, oilArea:'', oilProd:'B027' };
+  lunchCuisines:'', lunchOnlyMine:false, oilArea:'', oilProd:'B027' };
 var saved = store.get('dash.cfg', {});
 var cfg = Object.assign({}, DEFAULTS, saved);
 cfg.modes = {
@@ -876,7 +852,6 @@ function tick(){
     $('#time').innerHTML = pad(d.getHours()) + ':' + pad(d.getMinutes()) + (cfg.showSec ? '<small>' + pad(d.getSeconds()) + '</small>' : '');
   }
   if (nightView) renderNightClock(d);
-  if (d.getSeconds() % 15 === 0) nightPhotoTick();
   tickTimers();
   if (sign.text && d.getSeconds() === 0) renderSignClock();
   if (d.getSeconds() % 10 === 0) checkMeetings();
@@ -885,7 +860,7 @@ function tick(){
     lastMin = d.getMinutes();
     var lu = lunarOf(d);
     $('#date').textContent = fmtDate.format(d) + (lu ? ' · 음력 ' + (lu.leap ? '윤' : '') + lu.m + '.' + lu.d : '');
-    renderAgenda(); renderWork(); applyNight(); renderTransit(); renderDday(); renderTips(); renderLunch(); renderHabits();
+    renderAgenda(); renderWork(); applyNight(); renderTransit(); renderDday(); renderTips(); renderLunch();
     voiceTick(d);
     if (d.getHours() === 4 && d.getMinutes() === 0) location.reload();
   }
@@ -1863,7 +1838,6 @@ $('#quick').addEventListener('click', function(ev){
   else if (q === 'wifi') openWifi();
   else if (q === 'brief') openBrief(false);
   else if (q === 'memo') openMemo();
-  else if (q === 'photo') openFrame();
 });
 function renderQuick(){ show($('#qWifi'), !!cfg.wifiSsid); }
 
@@ -2072,61 +2046,6 @@ function openWifi(){
   });
 }
 
-/* ---------- 4. 습관 체크 ---------- */
-var habitLog = store.get('dash.habits', {});
-function habitList(){
-  return String(cfg.habits || '').split(',').map(function(x){ return x.trim(); }).filter(Boolean).slice(0, 8).map(function(x){
-    var m = x.match(/^(.*?)\s*\*\s*(\d+)$/);
-    return m ? { name:m[1].trim(), goal:Math.max(1, Math.min(30, +m[2])) } : { name:x, goal:1 };
-  });
-}
-function habitStreak(h){
-  var n = 0, d = new Date(), today = ymdOf(d);
-  if (((habitLog[today] || {})[h.name] || 0) < h.goal) d = new Date(d.getTime() - 864e5); // 오늘 아직이면 어제부터
-  for (var i = 0; i < 365; i++) {
-    if (((habitLog[ymdOf(d)] || {})[h.name] || 0) >= h.goal) n++; else break;
-    d = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
-  }
-  return n;
-}
-function renderHabits(){
-  var list = habitList(), on = M().cards.habit && list.length > 0;
-  show($('#habit'), on);
-  if (!on) return;
-  var day = habitLog[ymdOf(new Date())] || {}, okN = 0;
-  $('#hbList').innerHTML = list.map(function(h, i){
-    var c = day[h.name] || 0, ok = c >= h.goal; if (ok) okN++;
-    var sk = habitStreak(h);
-    return '<button type="button" class="hb' + (ok ? ' ok' : '') + '" data-i="' + i + '">' + (ok ? '✅' : '⬜') + ' ' + esc(h.name) +
-      (h.goal > 1 ? ' <span class="hc">' + c + '/' + h.goal + '</span>' : '') + (sk >= 2 ? ' <span class="st">🔥' + sk + '</span>' : '') + '</button>';
-  }).join('');
-  $('#hbInfo').textContent = '· ' + okN + '/' + list.length;
-}
-function habitAdd(i, n){
-  var h = habitList()[i]; if (!h) return;
-  var day = ymdOf(new Date()), x = habitLog[day] = habitLog[day] || {};
-  var c = x[h.name] || 0;
-  x[h.name] = n > 0 ? (h.goal === 1 ? (c ? 0 : 1) : Math.min(h.goal * 2, c + 1)) : Math.max(0, c - 1);
-  var cut = ymdOf(new Date(Date.now() - 400 * 864e5));
-  Object.keys(habitLog).forEach(function(d){ if (d < cut) delete habitLog[d]; });
-  store.set('dash.habits', habitLog); renderHabits();
-}
-(function(){
-  var timer = 0, long = false;
-  var box = $('#hbList');
-  box.addEventListener('pointerdown', function(ev){
-    var b = ev.target.closest('.hb'); if (!b) return;
-    long = false; clearTimeout(timer);
-    timer = setTimeout(function(){ long = true; habitAdd(+b.getAttribute('data-i'), -1); }, 650);
-  });
-  ['pointerup','pointerleave','pointercancel'].forEach(function(t){ box.addEventListener(t, function(){ clearTimeout(timer); }); });
-  box.addEventListener('click', function(ev){
-    var b = ev.target.closest('.hb'); if (!b) return;
-    if (long) { long = false; return; }
-    habitAdd(+b.getAttribute('data-i'), 1);
-  });
-})();
-
 /* ---------- 5. 여러 개 타이머 ---------- */
 var TPRESET = [['🍜','라면',4],['🥤','컵라면',3],['🥚','반숙 계란',7],['🍵','차 우리기',3],['☕','커피 휴식',10],['🗓','회의',30],['😴','낮잠',20],['💊','약 먹기',30],['🧺','빨래',60],['🅿️','주차',120]];
 var timers = store.get('dash.timers', []);
@@ -2272,8 +2191,6 @@ function renderReport(){
   var n = function(v){ return String(v); }, hr = function(m){ return Math.round(m / 6) / 10 + 'h'; };
   var html = '';
   html += chart('✅ 완료한 할 일', days.map(function(d){ return (stats[ymdOf(d)] || {}).todo || 0; }), '', n);
-  var hl = habitList();
-  if (hl.length) html += chart('🔥 습관 달성', days.map(function(d){ var x = habitLog[ymdOf(d)] || {}; return hl.filter(function(h){ return (x[h.name] || 0) >= h.goal; }).length; }), 'hg', function(v){ return v + '/' + hl.length; });
   if (att && att.daily) {
     var by = {}; att.daily.forEach(function(x){ by[x.d] = x; });
     html += chart('💼 근무 시간', days.map(function(d){ return (by[ymdOf(d)] || {}).work || 0; }), '', hr);
@@ -2314,7 +2231,7 @@ $('#away').addEventListener('click', function(ev){ ev.stopPropagation(); wakeScr
 function checkAway(){
   if (!cfg.presenceOn || !pres.src) { if (pres.away) wakeScreen('touch'); return; }
   if (pres.away) return;
-  var ae = document.activeElement, busy = timers.some(function(t){ return t.done; }) || $('#settings').className === 'open' || !$('#pf').classList.contains('hide') || !$('#mm').classList.contains('hide') ||
+  var ae = document.activeElement, busy = timers.some(function(t){ return t.done; }) || $('#settings').className === 'open' || !$('#mm').classList.contains('hide') ||
     (ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) || !$('#meet').classList.contains('hide');
   if (busy) { pres.last = Date.now(); return; }
   if (Date.now() - pres.last > Math.max(1, +cfg.awayMin || 10) * 6e4) sleepScreen();
@@ -2545,42 +2462,6 @@ $('#mmSave').onclick = function(){
 };
 $('#memoImg').onclick = openMemo;
 
-/* ---------- 사진 액자 (드라이브 '대시보드 사진' 폴더) ---------- */
-var photo = { i:store.get('dash.photoI', 0), n:0, timer:0, busy:false, last:null, err:'' };
-function fetchPhoto(cb){
-  if (photo.busy || !cfg.scriptUrl) return;
-  photo.busy = true;
-  fetch(api('photo', { i:photo.i })).then(function(r){ return r.json(); }).then(function(j){
-    photo.n = j.n || photo.n;
-    photo.i = ((j.i || 0) + 1) % Math.max(1, j.n || 1); store.set('dash.photoI', photo.i);
-    if (!j.ok) { photo.err = j.error || '사진 오류'; cb && cb(null); return; }
-    photo.err = ''; photo.last = j; cb && cb(j);
-  }).catch(function(){ photo.err = '연결 실패'; cb && cb(null); }).then(function(){ photo.busy = false; });
-}
-function showFramePhoto(j){
-  if (!j) { $('#pfCap').textContent = '⚠ ' + photo.err; return; }
-  var im = $('#pfImg'); im.style.opacity = 0;
-  setTimeout(function(){ im.src = j.img; im.onload = function(){ im.style.opacity = 1; }; $('#pfCap').textContent = (j.date ? j.date + ' · ' : '') + (j.i + 1) + '/' + j.n; }, 600);
-}
-function openFrame(){
-  show($('#pf'), true); $('#pfCap').textContent = '사진 불러오는 중…'; $('#pfClock').textContent = hm(new Date());
-  if (photo.last) showFramePhoto(photo.last);
-  fetchPhoto(showFramePhoto);
-  clearInterval(photo.timer);
-  photo.timer = setInterval(function(){ $('#pfClock').textContent = hm(new Date()); }, 10e3);
-  photo.slide = setInterval(function(){ fetchPhoto(showFramePhoto); }, Math.max(1, +cfg.photoMin || 1) * 60e3);
-}
-function closeFrame(){ show($('#pf'), false); clearInterval(photo.timer); clearInterval(photo.slide); $('#pfImg').removeAttribute('src'); }
-$('#pf').onclick = closeFrame;
-var nightPhotoAt = 0;
-function nightPhotoTick(){
-  var el = $('#nPhoto');
-  if (!nightView || !cfg.photoNight) { if (el.classList.contains('on')) { el.classList.remove('on'); el.style.backgroundImage = ''; } return; }
-  if (Date.now() - nightPhotoAt < Math.max(1, +cfg.photoMin || 1) * 60e3) return;
-  nightPhotoAt = Date.now();
-  fetchPhoto(function(j){ if (!j || !nightView) return; el.classList.remove('on'); setTimeout(function(){ el.style.backgroundImage = 'url("' + j.img + '")'; el.classList.add('on'); }, 2000); });
-}
-
 /* ---------- 주유소 최저가 (오피넷) ---------- */
 var oil = null, oilErr = null;
 var OIL_NAME = { B027:'휘발유', D047:'경유', B034:'고급휘발유', K015:'LPG' };
@@ -2602,6 +2483,24 @@ function renderOil(){
   }).join('') : '<div class="empty">정보 없음</div>');
 }
 
+
+/* ---------- 출퇴근 단말기에서 열었을 때: 홈 버튼 + 3분 동안 손 안 대면 돌아가기 ---------- */
+(function(){
+  var back = null;
+  try { back = sessionStorage.getItem('kioskReturn'); } catch (e) {}
+  if (!back || !/[?&]kiosk=1/.test(location.search)) return;
+  var b = document.createElement('button');
+  b.type = 'button'; b.id = 'kioskHome';
+  var who = ''; try { who = sessionStorage.getItem('kioskWho') || ''; } catch (e) {}
+  b.textContent = '🏠 출퇴근 홈' + (who ? ' · ' + who : '');
+  b.style.cssText = 'position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);z-index:30;background:#2f6fe4;color:#fff;border:none;border-radius:99px;padding:.9rem 1.6rem;font-size:1.15rem;font-weight:800;box-shadow:0 6px 20px rgba(0,0,0,.35)';
+  document.body.appendChild(b);
+  function home(){ location.href = back; }
+  b.onclick = home;
+  var last = Date.now();
+  ['pointerdown','keydown'].forEach(function(t){ document.addEventListener(t, function(){ last = Date.now(); }, true); });
+  setInterval(function(){ if (Date.now() - last > 3 * 60e3) home(); }, 5e3);
+})();
 /* ---------- 모드 (회사 / 집) ---------- */
 function applyMode(){
   var m = M(), c = m.cards;
@@ -2612,7 +2511,7 @@ function applyMode(){
   show($('#agenda'), c.agenda); show($('#todo'), c.todo);
   transit = null; transitErr = null; transitAt = null;
   loadWeather(); renderWork(); loadTransit(); renderParcels(); renderAtt();
-  renderOffice(); renderHabits();
+  renderOffice();
 }
 $('#modeBtn').onclick = function(){ cfg.mode = cfg.mode === 'home' ? 'work' : 'home'; saveCfg(); applyMode(); };
 
@@ -2643,9 +2542,9 @@ $('#themeBtn').onclick = function(){ theme = theme === 'light' ? 'dark' : 'light
 /* ---------- 설정 창 ---------- */
 var form = $('#setForm');
 var GLOBAL_KEYS = ['scriptUrl','key','showSec','nightOn','nightStart','nightEnd','workStart','workEnd','lunchStart','lunchEnd','focusMin','breakMin','alertMin','autoMode','newsOn','newsQuery',
-  'nightClock','nightOffWork','attName','fxOn','fxList','lunchMenu','habits','wifiSsid','wifiPass','wifiShowPass','presenceOn','awayMin','voiceOn','briefAuto','briefFrom','briefTo','lunchCuisines','lunchOnlyMine','photoNight','photoMin','oilArea','oilProd'];
+  'nightClock','nightOffWork','attName','fxOn','fxList','lunchMenu','wifiSsid','wifiPass','wifiShowPass','presenceOn','awayMin','voiceOn','briefAuto','briefFrom','briefTo','lunchCuisines','lunchOnlyMine','oilArea','oilProd'];
 var MODE_KEYS = ['place','lat','lon','bus','subway','tStart','tEnd'];
-var CARD_KEYS = ['weather','work','transit','agenda','todo','parcel','office','habit','lunch','memo'];
+var CARD_KEYS = ['weather','work','transit','agenda','todo','parcel','office','lunch','memo'];
 function setField(name, v){ var el = form.elements[name]; if (!el) return; if (el.type === 'checkbox') el.checked = !!v; else el.value = v; }
 function openSettings(){
   var m = M();
@@ -2701,9 +2600,7 @@ form.addEventListener('submit', function(ev){
   var an = f.attName.value.trim(), attChanged = an !== cfg.attName; cfg.attName = an;
   var fl = f.fxList.value.toUpperCase().replace(/[^A-Z,]/g, '').split(',').filter(Boolean).join(',') || 'USD,JPY,EUR';
   var fxChanged = fl !== cfg.fxList || f.fxOn.checked !== cfg.fxOn; cfg.fxOn = f.fxOn.checked; cfg.fxList = fl;
-  cfg.photoNight = f.photoNight.checked; cfg.photoMin = Math.max(1, num(f.photoMin.value, 1));
   var oa = f.oilArea.value.trim(), oilChanged = oa !== cfg.oilArea || f.oilProd.value !== cfg.oilProd; cfg.oilArea = oa; cfg.oilProd = f.oilProd.value;
-  cfg.habits = f.habits.value.trim();
   cfg.wifiSsid = f.wifiSsid.value.trim(); cfg.wifiPass = f.wifiPass.value; cfg.wifiShowPass = f.wifiShowPass.checked;
   cfg.presenceOn = f.presenceOn.checked; cfg.awayMin = Math.max(1, num(f.awayMin.value, 10));
   cfg.voiceOn = f.voiceOn.checked; cfg.briefAuto = f.briefAuto.checked;
@@ -2717,7 +2614,7 @@ form.addEventListener('submit', function(ev){
   if (attChanged) { att = null; } loadAtt();
   if (fxChanged) { fx = null; loadFx(); }
   parcels = null; loadParcels();
-  office = null; loadOffice(); renderHabits(); renderQuick(); renderLunch(); renderMemo();
+  office = null; loadOffice(); renderQuick(); renderLunch(); renderMemo();
   if (oilChanged) { oil = null; } loadOil();
 });
 /* ⟳ = 페이지 전체 새로고침 (새 버전 코드도 함께 받음). 주소에 매번 다른 값을 붙여 캐시를 피함 */
@@ -2751,7 +2648,7 @@ checkNetwork(); setInterval(checkNetwork, 10 * 60e3);
 checkUpdate(); setInterval(checkUpdate, 30 * 60e3);
 loadNews(); setInterval(loadNews, 15 * 60e3);
 renderLunch();
-renderQuick(); renderTimers(); renderSign(); renderHabits(); renderMemo();
+renderQuick(); renderTimers(); renderSign(); renderMemo();
 loadOil(); setInterval(function(){ if (!document.hidden && !isNight()) loadOil(); }, 60 * 60e3);
 if (cfg.presenceOn) startCam();
 timers.filter(function(t){ return t.done; }).slice(-1).forEach(timerToast);

@@ -39,6 +39,7 @@ function doGet(e) {
   try {
     if (p.action === 'punch') return json_(punch_(p));
     if (p.action === 'me') return json_(me_(p));
+    if (p.action === 'auth') return json_(auth_(p));
     if (p.action === 'admin') return json_(admin_(p));
     return json_(init_(p));
   } catch (err) {
@@ -225,6 +226,7 @@ function init_(p) {
     dayKind: kind,
     now: now.toISOString(),
     notices: notices_(now),
+    recent: recs.slice(-8).reverse().map(r => ({ name: r.name, type: r.type === '출근' && r.note === '외근' ? '외근' : r.type === '휴가' && r.note === '반차' ? '반차' : r.type, time: clock_(r.t) })),
     staff: staff.map(s => {
       const mine = recs.filter(r => r.name === s.name);
       const last = mine[mine.length - 1];
@@ -255,20 +257,38 @@ function init_(p) {
 }
 function hhmm_(m) { return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2); }
 
-function punch_(p) {
-  const name = String(p.name || '').trim();
+// PIN 확인: 틀리면 { ok:false, error }, 맞으면 null. 5번 틀리면 5분 잠김
+function checkPin_(name, pin) {
   const cache = CacheService.getScriptCache();
   const failKey = 'fail_' + name;
   const fails = +(cache.get(failKey) || 0);
   if (fails >= 5) return { ok: false, error: 'PIN을 5번 틀려서 5분간 잠겼어요' };
-
   const person = staff_().filter(s => s.name === name)[0];
   if (!person) return { ok: false, error: '등록되지 않은 이름이에요' };
-  if (!person.pin || pin_(p.pin) !== person.pin) {
+  if (!person.pin || pin_(pin) !== person.pin) {
     cache.put(failKey, String(fails + 1), 300);
     return { ok: false, error: 'PIN이 맞지 않아요', left: 4 - fails };
   }
   cache.remove(failKey);
+  return null;
+}
+
+// 단말기 개인 화면: PIN 확인 후 내 현황
+function auth_(p) {
+  const name = String(p.name || '').trim();
+  const bad = checkPin_(name, p.pin);
+  if (bad) return bad;
+  return me_(p);
+}
+
+// op: (없음·auto) 자동 전환 | in 출근만 | out 퇴근만 | field 외근 | back 외근→사무실 복귀 | vac 휴가 | half 반차
+function punch_(p) {
+  const name = String(p.name || '').trim();
+  const bad = checkPin_(name, p.pin);
+  if (bad) return bad;
+  const op = String(p.op || 'auto');
+  const device = String(p.device || '단말기').slice(0, 30) || '단말기';
+  if (['field', 'back', 'vac', 'half'].indexOf(op) >= 0) return admin_({ name: name, op: op === 'back' ? 'in' : op }, device);
 
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
@@ -280,8 +300,14 @@ function punch_(p) {
     if (last && now - last.t < st.dup * 60000) {
       return { ok: true, dup: true, name: name, type: last.type, time: clock_(last.t) };
     }
-    const type = last && last.type === '출근' ? '퇴근' : '출근';
-    const device = String(p.device || '').slice(0, 30);
+    let type = last && last.type === '출근' ? '퇴근' : '출근';
+    if (op === 'in') {
+      if (last && last.type === '출근') return { ok: false, error: '이미 ' + (last.note === '외근' ? '외근' : '근무') + ' 중이에요 (' + clock_(last.t) + ' 출근)' };
+      type = '출근';
+    } else if (op === 'out') {
+      if (!last || last.type !== '출근') return { ok: false, error: '오늘 출근 기록이 없어요' };
+      type = '퇴근';
+    }
     sheet_('기록').appendRow([now, name, type, device, '']);
 
     const res = { ok: true, name: name, type: type, time: clock_(now) };
@@ -304,7 +330,9 @@ function punch_(p) {
 
 /* ---------- 대시보드에서 대신 처리 (PIN 없이 KEY로만 — 기록 비고에 '대시보드'로 남음) ----------
  * op: in(출근) | out(퇴근) | field(외근 출근) | vac(오늘 휴가) | undo(오늘 마지막 기록 삭제) */
-function admin_(p) {
+function admin_(p, src) {
+  src = src || '대시보드';
+  const by = src === '대시보드' ? '대시보드' : ''; // 단말기에서 본인 PIN으로 한 건 비고를 비움
   const name = String(p.name || '').trim(), op = String(p.op || '');
   if (!staff_().some(s => s.name === name)) return { ok: false, error: '직원 탭에 없는 이름이에요' };
   const lock = LockService.getScriptLock();
@@ -331,7 +359,7 @@ function admin_(p) {
       sh.appendRow([when, name, '퇴근', '대시보드', '사후 입력']);
       return { ok: true, name: name, type: '퇴근', time: date.slice(5).replace('-', '/') + ' ' + tm };
     }
-    const map = { in: ['출근', '대시보드'], out: ['퇴근', '대시보드'], field: ['출근', '외근'], vac: ['휴가', '대시보드'], half: ['휴가', '반차'] };
+    const map = { in: ['출근', by], out: ['퇴근', by], field: ['출근', '외근'], vac: ['휴가', by], half: ['휴가', '반차'] };
     const m = map[op];
     if (!m) return { ok: false, error: '알 수 없는 동작' };
     if (op === 'out' && (!last || last.type !== '출근')) return { ok: false, error: '출근 기록이 없어서 퇴근 처리할 수 없어요' };
@@ -340,10 +368,10 @@ function admin_(p) {
     if (op === 'vac' || op === 'half') CacheService.getScriptCache().remove('leave_' + now.getFullYear());
     // 근무 중에 외근↔출근 전환은 퇴근 없이 바로 바꾸면 근무시간이 끊기므로, 기존 출근 행의 비고만 바꿈
     if ((op === 'in' || op === 'field') && last && last.type === '출근') {
-      sh.getRange(last.row, 5).setValue(op === 'field' ? '외근' : '대시보드');
+      sh.getRange(last.row, 5).setValue(op === 'field' ? '외근' : by);
       return { ok: true, name: name, type: op === 'field' ? '외근' : '출근', time: clock_(last.t) };
     }
-    sh.appendRow([now, name, m[0], '대시보드', m[1]]);
+    sh.appendRow([now, name, m[0], src, m[1]]);
     return { ok: true, name: name, type: op === 'field' ? '외근' : op === 'half' ? '반차' : m[0], time: clock_(now) };
   } finally {
     lock.releaseLock();
@@ -366,7 +394,9 @@ function me_(p) {
   const out = { ok: true, name: name, month: rep.month, state: st0 === 'field' ? 'in' : st0, detail: st0,
     firstIn: firstIn ? clock_(firstIn.t) : '', lastOut: last && last.type === '퇴근' ? clock_(last.t) : '',
     days: sum.days || 0, otMin: sum.ot || 0, nightMin: sum.night || 0, holMin: sum.hol || 0, pay: sum.pay || 0,
-    hasWage: person.wage > 0, late: sum.late || 0, miss: sum.miss || 0, unit: st.unit };
+    hasWage: person.wage > 0, late: sum.late || 0, miss: sum.miss || 0, unit: st.unit,
+    today: mine.map(r => ({ type: r.type, time: clock_(r.t), note: r.note === '대시보드' ? '' : r.note })) };
+  if (person.leave != null) out.leave = { total: person.leave, used: leaveUsed_(now.getFullYear())[name] || 0 };
   // 주간 리포트용 일별 근무·연장 (월초면 지난달도)
   let det = rep.detail;
   if (+Utilities.formatDate(now, TZ, 'd') < 8) {
