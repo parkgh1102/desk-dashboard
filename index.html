@@ -349,7 +349,7 @@ body:not(.portrait) #bmList{flex:0 0 42%;border-top:none;border-left:1px solid v
 .acd .n{text-align:center;font-size:.9rem;font-weight:700;line-height:1.5rem}
 .acd.o{opacity:.35}
 .acd.sun .n,.acd.hol .n{color:var(--bad)}.acd.sat .n{color:var(--accent)}
-.acd.td .n span{background:var(--bad);color:#fff;border-radius:50%;display:inline-block;width:1.5rem;height:1.5rem}
+.acd.acTd .n span{background:var(--bad);color:#fff;border-radius:50%;display:inline-block;width:1.5rem;height:1.5rem}
 .acd .e{font-size:.68rem;line-height:1.25;color:#fff;border-radius:3px;padding:.05rem .2rem;margin-top:.12rem;white-space:nowrap;overflow:hidden;text-overflow:clip;font-weight:600}
 .acd .hn{font-size:.62rem;color:var(--bad);text-align:center;white-space:nowrap;overflow:hidden}
 .acd .more{font-size:.65rem;color:var(--muted);text-align:center}
@@ -1491,7 +1491,7 @@ function renderAgenda(){
     var d = new Date(startD.getFullYear(), startD.getMonth(), startD.getDate() + i), key = ymdOf(d);
     var evs = d.getMonth() === m ? evsOn(data, key) : [];
     var hol = data.holidays[key], max = hol ? 1 : 2;
-    var cls = 'acd' + (d.getMonth() !== m ? ' o' : '') + (d.getDay() === 0 ? ' sun' : d.getDay() === 6 ? ' sat' : '') + (hol ? ' hol' : '') + (key === today ? ' td' : '');
+    var cls = 'acd' + (d.getMonth() !== m ? ' o' : '') + (d.getDay() === 0 ? ' sun' : d.getDay() === 6 ? ' sat' : '') + (hol ? ' hol' : '') + (key === today ? ' acTd' : ''); // 'td'는 할 일 목록 줄 스타일과 겹쳐서 따로
     html += '<div class="' + cls + '" data-d="' + key + '"><div class="n"><span>' + d.getDate() + '</span></div>' + (hol ? '<div class="hn">' + esc(hol) + '</div>' : '') +
       evs.slice(0, max).map(function(e){ return '<div class="e" style="background:' + esc(e.color || 'var(--accent)') + '">' + esc(e.title || '일정') + '</div>'; }).join('') +
       (evs.length > max ? '<div class="more">+' + (evs.length - max) + '</div>' : '') + '</div>';
