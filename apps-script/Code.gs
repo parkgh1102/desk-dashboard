@@ -32,6 +32,7 @@ function doGet(e) {
   try {
     if (p.action === 'kakao') return kakaoLoginPage_();
     if (p.action === 'transit') return json_(transit_(p));
+    if (p.action === 'news') return json_(news_(p));
     if (p.action === 'todo') return json_(todoOp_(p));
     return json_(calendar_());
   } catch (err) {
@@ -43,7 +44,7 @@ function doGet(e) {
 function calendar_() {
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const end = new Date(start.getTime() + 2 * 86400000); // 오늘 + 내일
+  const end = new Date(start.getTime() + 7 * 86400000); // 오늘부터 일주일
 
   const cals = CALENDAR_IDS.length
     ? CALENDAR_IDS.map(id => id === 'primary' ? CalendarApp.getDefaultCalendar() : CalendarApp.getCalendarById(id)).filter(Boolean)
@@ -366,6 +367,38 @@ function onSheetEdit(e) {
   if (r.getColumn() !== 1 || r.getRow() < 2) return;
   const t = sh.getRange(r.getRow(), 3);
   if (String(r.getValue()).trim()) { if (!t.getValue()) t.setValue(new Date()); } else t.clearContent();
+}
+
+/* ---------- 뉴스 (구글 뉴스 RSS) ---------- */
+// q가 비면 주요 뉴스, 쉼표로 여러 키워드를 주면 키워드별로 섞어서. 15분 캐시.
+function news_(p) {
+  const qs = String(p.q || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 4);
+  const cache = CacheService.getScriptCache();
+  const ck = 'news_' + Utilities.base64EncodeWebSafe(Utilities.newBlob(qs.join('|')).getBytes()).slice(0, 200);
+  const hit = cache.get(ck);
+  if (hit) return JSON.parse(hit);
+
+  const lists = (qs.length ? qs : ['']).map(q => {
+    const url = q
+      ? 'https://news.google.com/rss/search?q=' + encodeURIComponent(q + ' when:1d') + '&hl=ko&gl=KR&ceid=KR:ko'
+      : 'https://news.google.com/rss?hl=ko&gl=KR&ceid=KR:ko';
+    try {
+      const xml = UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText();
+      const items = XmlService.parse(xml).getRootElement().getChild('channel').getChildren('item');
+      return items.slice(0, 12).map(it => {
+        let title = it.getChildText('title') || '';
+        const src = it.getChild('source') ? it.getChild('source').getText() : '';
+        if (src && title.endsWith(' - ' + src)) title = title.slice(0, -(src.length + 3));
+        return { title: title, source: src, q: q, at: it.getChildText('pubDate') || '' };
+      });
+    } catch (_) { return []; }
+  });
+  // 키워드별 목록을 번갈아 섞기
+  const items = [];
+  for (let i = 0; i < 12; i++) lists.forEach(l => { if (l[i]) items.push(l[i]); });
+  const out = { ok: true, items: items.slice(0, 24) };
+  if (items.length) cache.put(ck, JSON.stringify(out), 900);
+  return out;
 }
 
 /* ---------- 교통 ---------- */

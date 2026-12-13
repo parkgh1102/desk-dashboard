@@ -95,6 +95,23 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 .hour .i{font-size:1.35rem;line-height:1.35}
 .hour .t{font-size:1rem;font-weight:600}
 .hour .p{font-size:.7rem;color:var(--accent);min-height:.95rem}
+.seg{display:inline-flex;background:var(--panel2);border-radius:99px;padding:.15rem}
+.seg button{font:inherit;font-size:.78rem;font-weight:600;border:none;background:none;color:var(--muted);padding:.3rem .75rem;border-radius:99px}
+.seg button.on{background:var(--accent);color:#fff}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:.3rem}
+.dy{text-align:center;background:var(--panel2);border-radius:12px;padding:.45rem 0 .35rem}
+.dy .h{font-size:.78rem;color:var(--muted);font-weight:600}
+.dy.sun .h{color:var(--bad)}.dy.sat .h{color:var(--accent)}
+.dy .i{font-size:1.3rem;line-height:1.35}
+.dy .t{font-size:.92rem;font-weight:700}
+.dy .t span{color:var(--dim);font-weight:500}
+.dy .p{font-size:.68rem;color:var(--accent);min-height:.95rem}
+/* 뉴스 */
+#news{padding:.75rem 1rem;cursor:pointer}
+.nl{display:flex;gap:.6rem;align-items:center;min-width:0}
+.nbadge{flex:none;font-size:.72rem;font-weight:700;color:var(--accent);background:var(--panel2);border-radius:6px;padding:.2rem .45rem}
+#nTitle{flex:1;min-width:0;font-size:1.02rem;font-weight:600;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;transition:opacity .3s}
+#nSrc{flex:none;font-size:.75rem;color:var(--dim);white-space:nowrap}
 
 /* 근무 + 집중 */
 #wkLeft{font-size:1.05rem;color:var(--text);font-weight:700}
@@ -211,8 +228,10 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 
     <section class="card hide" id="msg"></section>
 
+    <section class="card hide" id="news" title="탭하면 다음 뉴스"><div class="nl"><span class="nbadge" id="nBadge">뉴스</span><span id="nTitle"></span><span id="nSrc"></span></div></section>
+
     <section class="card" id="weather">
-      <div class="label"><span id="place">날씨</span><span class="sp"></span><span id="wUpd"></span></div>
+      <div class="label"><span id="place">날씨</span><span class="sp"></span><span class="seg" id="wSeg"><button type="button" data-v="h">시간별</button><button type="button" data-v="w">주간</button></span><span id="wUpd"></span></div>
       <div class="wnow">
         <div class="wicon" id="wIcon">·</div>
         <div class="wtemp" id="wTemp">--°</div>
@@ -221,6 +240,7 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
       <div class="air" id="air"></div>
       <div class="tips hide" id="tips"></div>
       <div class="hours" id="hours"></div>
+      <div class="days hide" id="days"></div>
     </section>
 
     <section class="card" id="work">
@@ -318,6 +338,8 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
     </div>
     <div class="row">
       <label>회의 알림 (몇 분 전, 0이면 끔)<input type="number" min="0" max="60" name="alertMin"></label>
+      <label class="chk"><input type="checkbox" name="newsOn"> 뉴스 헤드라인 표시</label>
+      <label>뉴스 키워드 (비우면 주요 뉴스, 쉼표로 여러 개)<input name="newsQuery" placeholder="예: 반도체, 부동산"></label>
     </div>
     <div class="row">
       <label class="chk"><input type="checkbox" name="nightOn"> 야간 화면 어둡게</label>
@@ -357,7 +379,7 @@ function defMode(isWork){
 }
 var DEFAULTS = { scriptUrl:'', key:'', nightOn:true, nightStart:22, nightEnd:7, showSec:true,
   workStart:'09:00', workEnd:'18:00', lunchStart:'12:00', lunchEnd:'13:00', focusMin:25, breakMin:5, mode:'work',
-  alertMin:5, autoMode:false };
+  alertMin:5, autoMode:false, newsOn:true, newsQuery:'' };
 var saved = store.get('dash.cfg', {});
 var cfg = Object.assign({}, DEFAULTS, saved);
 cfg.modes = {
@@ -441,7 +463,7 @@ function loadWeather(){
   var wUrl = 'https://api.open-meteo.com/v1/forecast?' + q +
     '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day' +
     '&hourly=temperature_2m,weather_code,precipitation_probability,is_day' +
-    '&daily=temperature_2m_max,temperature_2m_min&forecast_days=2';
+    '&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max&forecast_days=7';
   var aUrl = 'https://air-quality-api.open-meteo.com/v1/air-quality?' + q + '&current=pm10,pm2_5';
 
   fetch(wUrl).then(function(r){ return r.json(); }).then(function(j){
@@ -463,6 +485,7 @@ function loadWeather(){
         '<div class="p">' + (p >= 20 ? '☂ ' + p + '%' : '') + '</div></div>';
     }
     $('#hours').innerHTML = html;
+    renderDays(j.daily);
     $('#wUpd').textContent = hm(new Date()) + ' 기준';
   }).catch(function(){ $('#wDesc').textContent = '날씨를 불러오지 못했어요'; });
 
@@ -475,6 +498,57 @@ function loadWeather(){
       '<span class="pill">초미세먼지 <b style="color:' + g2[1] + '">' + g2[0] + '</b> ' + (pm25 != null ? Math.round(pm25) : '') + '</span>';
   }).catch(function(){ $('#air').innerHTML = ''; });
 }
+
+/* 주간 날씨 (7일) + 시간별/주간 전환 */
+var wView = store.get('dash.wview', 'h');
+function renderDays(d){
+  if (!d || !d.time) return;
+  var html = '';
+  for (var i = 0; i < Math.min(7, d.time.length); i++) {
+    var p = d.time[i].split('-'), dt = new Date(+p[0], +p[1] - 1, +p[2]), wd = dt.getDay();
+    var w = wmo(d.weather_code[i], 1), rp = d.precipitation_probability_max ? d.precipitation_probability_max[i] : null;
+    html += '<div class="dy' + (wd === 0 ? ' sun' : wd === 6 ? ' sat' : '') + '"><div class="h">' + (i === 0 ? '오늘' : '일월화수목금토'.charAt(wd)) + '</div>' +
+      '<div class="i">' + w[0] + '</div><div class="t">' + Math.round(d.temperature_2m_max[i]) + '° <span>' + Math.round(d.temperature_2m_min[i]) + '°</span></div>' +
+      '<div class="p">' + (rp >= 30 ? '☂ ' + rp + '%' : '') + '</div></div>';
+  }
+  $('#days').innerHTML = html;
+}
+function applyWView(){
+  show($('#hours'), wView === 'h'); show($('#days'), wView === 'w');
+  [].forEach.call($('#wSeg').children, function(b){ b.className = b.getAttribute('data-v') === wView ? 'on' : ''; });
+}
+$('#wSeg').addEventListener('click', function(ev){
+  var v = ev.target.getAttribute('data-v'); if (!v) return;
+  wView = v; store.set('dash.wview', v); applyWView();
+});
+applyWView();
+
+/* ---------- 뉴스 헤드라인 (Apps Script가 구글 뉴스 RSS를 대신 가져옴) ---------- */
+var news = [], newsIdx = 0;
+function loadNews(){
+  if (!cfg.newsOn || !cfg.scriptUrl) { news = []; renderNews(); return; }
+  fetch(api('news', { q: cfg.newsQuery || '' })).then(function(r){ return r.json(); }).then(function(j){
+    if (j.ok && j.items && j.items.length) { news = j.items; newsIdx = 0; }
+    renderNews();
+  }).catch(function(){ renderNews(); });
+}
+function renderNews(){
+  var box = $('#news');
+  show(box, cfg.newsOn && news.length > 0);
+  if (!news.length) return;
+  var it = news[newsIdx % news.length];
+  var t = $('#nTitle');
+  t.style.opacity = 0;
+  setTimeout(function(){
+    t.textContent = it.title;
+    $('#nSrc').textContent = (it.source ? it.source + ' · ' : '') + (newsIdx % news.length + 1) + '/' + news.length;
+    $('#nBadge').textContent = it.q || '뉴스';
+    t.style.opacity = 1;
+  }, 250);
+}
+function nextNews(){ if (news.length) { newsIdx++; renderNews(); } }
+$('#news').onclick = nextNews;
+setInterval(function(){ if (!document.hidden) nextNews(); }, 12e3);
 
 /* ---------- 날씨 기반 알림 ---------- */
 var wxData = null, airData = null;
@@ -724,6 +798,14 @@ function renderAgenda(){
   if (todayEv.length && !remain) html += '<div class="empty">오늘 남은 일정 없음 🎉</div>';
   html += '<div class="day">내일</div>';
   html += tmr.length ? tmr.map(function(e){ return row(e, false); }).join('') : '<div class="empty">내일 일정 없음</div>';
+  // 이번 주: 모레부터 일주일 안에 일정이 있는 날만
+  for (var k = 2; k < 7; k++) {
+    var a = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + k), b = new Date(a.getFullYear(), a.getMonth(), a.getDate() + 1);
+    var dayEv = events.filter(function(e){ return inDay(e, a, b); }).sort(sortEv);
+    if (!dayEv.length) continue;
+    html += '<div class="day">' + (a.getMonth() + 1) + '/' + a.getDate() + ' (' + '일월화수목금토'.charAt(a.getDay()) + ')</div>';
+    html += dayEv.map(function(e){ return row(e, false); }).join('');
+  }
   var keep = box.scrollTop; box.innerHTML = html; box.scrollTop = keep;
 }
 
@@ -891,7 +973,7 @@ $('#themeBtn').onclick = function(){ theme = theme === 'light' ? 'dark' : 'light
 
 /* ---------- 설정 창 ---------- */
 var form = $('#setForm');
-var GLOBAL_KEYS = ['scriptUrl','key','showSec','nightOn','nightStart','nightEnd','workStart','workEnd','lunchStart','lunchEnd','focusMin','breakMin','alertMin','autoMode'];
+var GLOBAL_KEYS = ['scriptUrl','key','showSec','nightOn','nightStart','nightEnd','workStart','workEnd','lunchStart','lunchEnd','focusMin','breakMin','alertMin','autoMode','newsOn','newsQuery'];
 var MODE_KEYS = ['place','lat','lon','bus','subway','tStart','tEnd'];
 var CARD_KEYS = ['weather','work','transit','agenda','todo'];
 function setField(name, v){ var el = form.elements[name]; if (!el) return; if (el.type === 'checkbox') el.checked = !!v; else el.value = v; }
@@ -939,10 +1021,13 @@ form.addEventListener('submit', function(ev){
   CARD_KEYS.forEach(function(k){ m.cards[k] = f['c_' + k].checked; });
   cfg.alertMin = Math.max(0, num(f.alertMin.value, 5));
   cfg.autoMode = f.autoMode.checked;
+  var nq = f.newsQuery.value.trim(), newsChanged = nq !== cfg.newsQuery || f.newsOn.checked !== cfg.newsOn;
+  cfg.newsOn = f.newsOn.checked; cfg.newsQuery = nq;
   if (pendingIp) { m.ip = pendingIp; lastIp = pendingIp; pendingIp = null; }
   saveCfg(); closeSettings();
   events = []; unread = null; syncErr = null; lastMin = -1;
   applyMode(); loadCal(); applyNight(); tick();
+  if (newsChanged) { news = []; loadNews(); }
 });
 /* ⟳ = 페이지 전체 새로고침 (새 버전 코드도 함께 받음). 주소에 매번 다른 값을 붙여 캐시를 피함 */
 function hardReload(){ location.replace(location.pathname + '?r=' + Date.now()); }
@@ -973,6 +1058,7 @@ setInterval(loadTransit, 2 * 60e3);
 setInterval(shift, 3 * 60e3);
 checkNetwork(); setInterval(checkNetwork, 10 * 60e3);
 checkUpdate(); setInterval(checkUpdate, 30 * 60e3);
+loadNews(); setInterval(loadNews, 15 * 60e3);
 document.addEventListener('visibilitychange', function(){ if (!document.hidden) { loadWeather(); loadCal(); loadTransit(); checkNetwork(); checkUpdate(); } });
 })();
 </script>
