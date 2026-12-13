@@ -40,8 +40,25 @@ function doGet(e) {
     if (p.action === 'punch') return json_(punch_(p));
     if (p.action === 'me') return json_(me_(p));
     if (p.action === 'auth') return json_(auth_(p));
+    if (p.action === 'reserve') return json_(reserve_(p));
+    if (p.action === 'unreserve') return json_(unreserve_(p));
+    if (p.action === 'faces') return json_(faces_());
+    if (p.action === 'faceDel') return json_(faceDel_(p));
     if (p.action === 'admin') return json_(admin_(p));
     return json_(init_(p));
+  } catch (err) {
+    return json_({ ok: false, error: String(err.message || err) });
+  }
+}
+
+// 얼굴 등록은 데이터가 길어서 POST (본문 JSON에 key 포함)
+function doPost(e) {
+  let p = {};
+  try { p = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (_) {}
+  if (p.key !== KEY) return json_({ ok: false, error: 'unauthorized' });
+  try {
+    if (p.action === 'faceSet') return json_(faceSet_(p));
+    return json_({ ok: false, error: '알 수 없는 동작' });
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
   }
@@ -212,6 +229,7 @@ function clock_(d) { return Utilities.formatDate(d, TZ, 'HH:mm'); }
 function init_(p) {
   p = p || {};
   heartbeat_(p.device);
+  try { applyDue_(false); } catch (_) {}
   const now = new Date(), today = day_(now);
   const all = recent_(1500);
   const recs = all.filter(r => day_(r.t) === today);
@@ -226,6 +244,7 @@ function init_(p) {
     dayKind: kind,
     now: now.toISOString(),
     notices: notices_(now),
+    faceVer: PropertiesService.getScriptProperties().getProperty('FACE_VER') || '',
     recent: recs.slice(-8).reverse().map(r => ({ name: r.name, type: r.type === '출근' && r.note === '외근' ? '외근' : r.type === '휴가' && r.note === '반차' ? '반차' : r.type, time: clock_(r.t) })),
     staff: staff.map(s => {
       const mine = recs.filter(r => r.name === s.name);
@@ -273,21 +292,31 @@ function checkPin_(name, pin) {
   return null;
 }
 
-// 단말기 개인 화면: PIN 확인 후 내 현황
+// PIN 또는 얼굴 인증(단말기가 얼굴을 확인하고 face=1로 보냄 — KEY를 가진 단말기만 가능)
+function authOf_(name, p) {
+  if (String(p.face || '') === '1') {
+    if (!staff_().some(s => s.name === name)) return { ok: false, error: '등록되지 않은 이름이에요' };
+    return null;
+  }
+  return checkPin_(name, p.pin);
+}
+
+// 단말기 개인 화면: 인증 후 내 현황
 function auth_(p) {
   const name = String(p.name || '').trim();
-  const bad = checkPin_(name, p.pin);
+  const bad = authOf_(name, p);
   if (bad) return bad;
+  try { applyDue_(false); } catch (_) {}
   return me_(p);
 }
 
 // op: (없음·auto) 자동 전환 | in 출근만 | out 퇴근만 | field 외근 | back 외근→사무실 복귀 | vac 휴가 | half 반차
 function punch_(p) {
   const name = String(p.name || '').trim();
-  const bad = checkPin_(name, p.pin);
+  const bad = authOf_(name, p);
   if (bad) return bad;
   const op = String(p.op || 'auto');
-  const device = String(p.device || '단말기').slice(0, 30) || '단말기';
+  const device = (String(p.device || '단말기').slice(0, 24) || '단말기') + (String(p.face || '') === '1' ? '·얼굴' : '');
   if (['field', 'back', 'vac', 'half'].indexOf(op) >= 0) return admin_({ name: name, op: op === 'back' ? 'in' : op }, device);
 
   const lock = LockService.getScriptLock();
@@ -337,8 +366,12 @@ function admin_(p, src) {
   if (!staff_().some(s => s.name === name)) return { ok: false, error: '직원 탭에 없는 이름이에요' };
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
-  try {
-    const now = new Date(), sh = sheet_('기록');
+  try { return adminCore_(name, op, src, by, p, new Date()); } finally { lock.releaseLock(); }
+}
+// 잠금 없이 처리 (부르는 쪽에서 잠금). now = 기록할 시각
+function adminCore_(name, op, src, by, p, now) {
+  {
+    const sh = sheet_('기록');
     const mine = recent_(800).filter(r => r.name === name && day_(r.t) === day_(now));
     const last = mine[mine.length - 1];
     if (op === 'undo') {
@@ -373,8 +406,6 @@ function admin_(p, src) {
     }
     sh.appendRow([now, name, m[0], src, m[1]]);
     return { ok: true, name: name, type: op === 'field' ? '외근' : op === 'half' ? '반차' : m[0], time: clock_(now) };
-  } finally {
-    lock.releaseLock();
   }
 }
 
@@ -397,6 +428,8 @@ function me_(p) {
     hasWage: person.wage > 0, late: sum.late || 0, miss: sum.miss || 0, unit: st.unit,
     today: mine.map(r => ({ type: r.type, time: clock_(r.t), note: r.note === '대시보드' ? '' : r.note })) };
   if (person.leave != null) out.leave = { total: person.leave, used: leaveUsed_(now.getFullYear())[name] || 0 };
+  out.resv = myResv_(name);
+  out.face = faceNames_().indexOf(name) >= 0;
   // 주간 리포트용 일별 근무·연장 (월초면 지난달도)
   let det = rep.detail;
   if (+Utilities.formatDate(now, TZ, 'd') < 8) {
@@ -739,7 +772,11 @@ function setupExtras() {
   extraTabs_(book_());
   staff_(); // 직원 탭 새 칸 머리글
   addMissingSettings_(sheet_('설정'));
-  Logger.log('근무표·공지 탭과 직원 탭 연차·생일 칸을 준비했어요');
+  resvSheet_(); faceSheet_();
+  if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'reserveTick')) {
+    ScriptApp.newTrigger('reserveTick').timeBased().everyMinutes(5).create();
+  }
+  Logger.log('근무표·공지·예약·얼굴 탭과 예약 자동 처리(5분마다)를 준비했어요');
 }
 
 // 예전 버전으로 만든 설정 탭에 새 항목을 추가
@@ -789,4 +826,201 @@ function importHolidays() {
 
 function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ---------- 예약: 정해 둔 날짜·시각에 외근·휴가·반차 자동 처리 ----------
+ * 예약 탭: ID | 이름 | 종류(외근/휴가/반차) | 날짜 | 시작 | 끝 | 끝나고(복귀/퇴근) | 상태(대기/외근중/완료/취소/지남) | 등록 | 메모
+ * 단말기가 1분마다, 그리고 5분마다 트리거가 확인해서 처리합니다. */
+const RESV_KIND = { field: '외근', vac: '휴가', half: '반차' };
+function resvSheet_() {
+  return mk_(book_(), '예약', ['ID', '이름', '종류', '날짜', '시작', '끝', '끝나고', '상태', '등록', '메모'], sh => {
+    sh.getRange('D2:G2000').setNumberFormat('@');
+    sh.setColumnWidth(10, 200);
+  });
+}
+function dstr_(v) { return v instanceof Date ? day_(v) : String(v || '').trim(); }
+function tstr_(v) {
+  if (v instanceof Date) return clock_(v);
+  const m = String(v || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  return m ? ('0' + m[1]).slice(-2) + ':' + m[2] : '';
+}
+function tmin_(t) { const x = String(t).split(':'); return (+x[0]) * 60 + (+x[1] || 0); }
+function resvRows_() {
+  const sh = resvSheet_(), n = sh.getLastRow();
+  if (n < 2) return [];
+  return sh.getRange(2, 1, n - 1, 10).getValues().map((r, i) => ({
+    row: i + 2, id: String(r[0]), name: String(r[1]).trim(), kind: String(r[2]).trim(), date: dstr_(r[3]),
+    start: tstr_(r[4]), end: tstr_(r[5]), after: String(r[6]).trim(), status: String(r[7]).trim(), memo: String(r[9] || '')
+  })).filter(r => r.name && r.id);
+}
+function myResv_(name) {
+  const today = day_(new Date());
+  return resvRows_().filter(r => r.name === name && (r.status === '대기' || r.status === '외근중') && r.date >= today)
+    .sort((a, b) => (a.date + a.start < b.date + b.start ? -1 : 1))
+    .map(r => ({ id: r.id, kind: r.kind, date: r.date, start: r.start, end: r.end, after: r.after, status: r.status, memo: r.memo }));
+}
+
+// p: name, (pin|face), kind=field|vac|half, from, to(휴가만), start, end(외근), after=back|out, part(반차: 오전/오후), memo
+function reserve_(p) {
+  const name = String(p.name || '').trim();
+  const bad = authOf_(name, p);
+  if (bad) return bad;
+  const kind = RESV_KIND[p.kind];
+  if (!kind) return { ok: false, error: '종류를 골라 주세요' };
+  const from = String(p.from || ''), to = kind === '휴가' ? String(p.to || p.from || '') : from;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return { ok: false, error: '날짜를 골라 주세요' };
+  const now = new Date(), today = day_(now);
+  if (from < today) return { ok: false, error: '지난 날짜는 예약할 수 없어요' };
+  if (to < from) return { ok: false, error: '끝나는 날이 시작일보다 빨라요' };
+  let start = '', end = '', after = '';
+  if (kind === '외근') {
+    start = tstr_(p.start); end = tstr_(p.end);
+    if (!start) return { ok: false, error: '외근 시작 시각을 골라 주세요' };
+    if (end && tmin_(end) <= tmin_(start)) return { ok: false, error: '끝나는 시각이 시작보다 늦어야 해요' };
+    after = end ? (p.after === 'out' ? '퇴근' : '복귀') : '';
+  }
+  const memo = [kind === '반차' ? String(p.part || '') : '', String(p.memo || '').slice(0, 60)].filter(Boolean).join(' · ');
+  const st = settings_();
+  const days = [];
+  for (let d = Utilities.parseDate(from, TZ, 'yyyy-MM-dd'); day_(d) <= to; d = new Date(d.getTime() + 864e5)) {
+    if (days.length > 31) return { ok: false, error: '한 번에 31일까지만 예약할 수 있어요' };
+    // 여러 날 휴가는 일요일·휴일을 빼고 (하루만 고르면 그대로)
+    if (from !== to && kindOf_(new Date(d.getTime() + 12 * 3600e3), st) === 'holiday') continue;
+    days.push(day_(new Date(d.getTime() + 12 * 3600e3)));
+  }
+  if (!days.length) return { ok: false, error: '고른 기간이 모두 휴일이에요' };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const have = resvRows_().filter(r => r.name === name && (r.status === '대기' || r.status === '외근중'));
+    const clash = days.filter(d => have.some(r => r.date === d && (r.kind !== '외근' || kind !== '외근')));
+    if (clash.length) return { ok: false, error: clash[0].slice(5).replace('-', '/') + '에 이미 예약이 있어요' };
+    const sh = resvSheet_();
+    days.forEach(d => sh.appendRow([Utilities.getUuid().slice(0, 8), name, kind, d, start, end, after, '대기', now, memo]));
+  } finally {
+    lock.releaseLock();
+  }
+  const applied = applyDue_(true);
+  return { ok: true, name: name, kind: kind, days: days.length, applied: applied.filter(x => x.name === name), resv: myResv_(name) };
+}
+
+function unreserve_(p) {
+  const name = String(p.name || '').trim();
+  const bad = authOf_(name, p);
+  if (bad) return bad;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const r = resvRows_().filter(x => x.id === String(p.id || '') && x.name === name)[0];
+    if (!r) return { ok: false, error: '예약을 찾지 못했어요' };
+    if (r.status !== '대기') return { ok: false, error: '이미 ' + r.status + ' 상태라 취소할 수 없어요' };
+    resvSheet_().getRange(r.row, 8).setValue('취소');
+  } finally {
+    lock.releaseLock();
+  }
+  return { ok: true, resv: myResv_(name) };
+}
+
+// 때가 된 예약 처리. force=false면 50초에 한 번만
+function applyDue_(force) {
+  const cache = CacheService.getScriptCache();
+  if (!force && cache.get('resv_t')) return [];
+  cache.put('resv_t', '1', 50);
+  const done = [];
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return done;
+  try {
+    const rows = resvRows_().filter(r => r.status === '대기' || r.status === '외근중');
+    if (!rows.length) return done;
+    const sh = resvSheet_(), now = new Date(), today = day_(now), nowM = minOfDay_(now);
+    const at = (date, hm) => Utilities.parseDate(date + ' ' + hm, TZ, 'yyyy-MM-dd H:mm');
+    const mark = (r, st, note) => { sh.getRange(r.row, 8).setValue(st); if (note) sh.getRange(r.row, 10).setValue((r.memo ? r.memo + ' · ' : '') + note); };
+    rows.forEach(r => {
+      if (r.status === '대기') {
+        if (r.date > today) return;
+        if (r.kind === '휴가' || r.kind === '반차') {
+          const when = r.date < today ? at(r.date, '09:00') : now;
+          const res = adminCore_(r.name, r.kind === '휴가' ? 'vac' : 'half', '예약', '', {}, when);
+          mark(r, res.ok ? '완료' : '지남', res.ok ? '' : res.error);
+          if (res.ok) { cache.remove('leave_' + when.getFullYear()); done.push({ name: r.name, kind: r.kind }); }
+          return;
+        }
+        // 외근
+        if (r.date < today) { mark(r, '지남'); return; }
+        if (nowM < tmin_(r.start)) return;
+        const res = adminCore_(r.name, 'field', '예약', '', {}, at(r.date, r.start));
+        mark(r, res.ok ? (r.end ? '외근중' : '완료') : '지남', res.ok ? '' : res.error);
+        if (res.ok) done.push({ name: r.name, kind: '외근' });
+        return;
+      }
+      // 외근중 → 끝 시각이 되면 복귀 또는 퇴근
+      if (r.date === today && r.end && nowM < tmin_(r.end)) return;
+      const recs = recent_(800).filter(x => x.name === r.name && day_(x.t) === r.date);
+      const last = recs[recs.length - 1];
+      if (last && last.type === '출근' && last.note === '외근') {
+        const when = r.date < today ? at(r.date, r.end) : at(r.date, r.end);
+        adminCore_(r.name, r.after === '퇴근' ? 'out' : 'in', '예약', '', {}, when);
+      }
+      mark(r, '완료');
+      done.push({ name: r.name, kind: r.after === '퇴근' ? '외근 후 퇴근' : '외근 후 복귀' });
+    });
+  } finally {
+    lock.releaseLock();
+  }
+  return done;
+}
+function reserveTick() { applyDue_(true); }
+
+/* ---------- 얼굴 인증 데이터: 얼굴 탭 (이름 | 등록 | 특징값) ----------
+ * 사진은 저장하지 않고, 단말기가 계산한 숫자(얼굴 특징값)만 저장합니다. */
+function faceSheet_() { return mk_(book_(), '얼굴', ['이름', '등록', '특징값(사진 아님)'], sh => sh.setColumnWidth(3, 200)); }
+function faceNames_() {
+  const sh = book_().getSheetByName('얼굴');
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0]).trim()).filter(Boolean);
+}
+function faces_() {
+  const sh = book_().getSheetByName('얼굴');
+  const ver = PropertiesService.getScriptProperties().getProperty('FACE_VER') || '';
+  if (!sh || sh.getLastRow() < 2) return { ok: true, ver: ver, faces: [] };
+  const out = [];
+  sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues().forEach(r => {
+    const name = String(r[0]).trim(); if (!name) return;
+    try { out.push({ name: name, d: JSON.parse(String(r[2])) }); } catch (_) {}
+  });
+  return { ok: true, ver: ver, faces: out };
+}
+function faceSet_(p) {
+  const name = String(p.name || '').trim();
+  const bad = checkPin_(name, p.pin); // 등록·변경은 PIN으로만
+  if (bad) return bad;
+  const d = p.d;
+  if (!Array.isArray(d) || !d.length || d.length > 8 || d.some(x => !Array.isArray(x) || x.length !== 128 || x.some(v => typeof v !== 'number' || !isFinite(v))))
+    return { ok: false, error: '얼굴 데이터가 올바르지 않아요' };
+  const data = JSON.stringify(d.map(x => x.map(v => Math.round(v * 10000) / 10000)));
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = faceSheet_(), n = sh.getLastRow();
+    const names = n < 2 ? [] : sh.getRange(2, 1, n - 1, 1).getValues().map(r => String(r[0]).trim());
+    const i = names.indexOf(name);
+    const row = [name, new Date(), data];
+    if (i >= 0) sh.getRange(i + 2, 1, 1, 3).setValues([row]); else sh.appendRow(row);
+    PropertiesService.getScriptProperties().setProperty('FACE_VER', String(Date.now()));
+  } finally {
+    lock.releaseLock();
+  }
+  return { ok: true, name: name, n: d.length };
+}
+function faceDel_(p) {
+  const name = String(p.name || '').trim();
+  const bad = checkPin_(name, p.pin);
+  if (bad) return bad;
+  const sh = book_().getSheetByName('얼굴');
+  if (sh && sh.getLastRow() >= 2) {
+    const names = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0]).trim());
+    const i = names.indexOf(name);
+    if (i >= 0) { sh.deleteRow(i + 2); PropertiesService.getScriptProperties().setProperty('FACE_VER', String(Date.now())); }
+  }
+  return { ok: true };
 }

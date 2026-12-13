@@ -425,7 +425,7 @@ body.portrait #clock{flex:none}
       <div class="tools">
         <span id="sync"></span>
         <span class="sp"></span>
-        <button class="iconbtn" id="modeBtn" title="회사/집 모드 전환">🏢</button>
+        <button class="iconbtn hide" id="modeBtn" title="회사/집 모드 전환">🏢</button>
         <button class="iconbtn" id="themeBtn" title="다크/라이트 전환">☀︎</button>
         <button class="iconbtn" id="busBtn" title="버스 노선 검색">🚌</button>
         <button class="iconbtn" id="refreshBtn" title="새로고침">⟳</button>
@@ -654,8 +654,7 @@ body.portrait #clock{flex:none}
   <form class="modal" id="setForm">
     <h2>설정</h2>
 
-    <h3 id="modeTitle">회사 모드</h3>
-    <p>지금 모드에만 적용됩니다. 다른 모드는 🏢/🏠 버튼으로 바꾼 뒤 설정하세요.</p>
+    <h3 id="modeTitle">기본</h3>
     <div class="row">
       <label>지역 이름<input type="text" name="place"></label>
       <label>위도<input type="number" step="any" name="lat"></label>
@@ -680,10 +679,7 @@ body.portrait #clock{flex:none}
       <label>교통 표시 시작 (시)<input type="number" min="0" max="23" name="tStart"></label>
       <label>교통 표시 끝 (시)<input type="number" min="0" max="23" name="tEnd"></label>
     </div>
-    <div class="row">
-      <button type="button" class="btn ghost" id="netBtn">📶 지금 네트워크를 이 모드로 지정</button>
-    </div>
-    <p id="netInfo"></p>
+    <div class="hide"><button type="button" id="netBtn"></button><p id="netInfo"></p></div>
 
     <h3>근무 · 집중</h3>
     <div class="row">
@@ -702,7 +698,7 @@ body.portrait #clock{flex:none}
     </div>
     <div class="row">
       <label class="chk"><input type="checkbox" name="showSec"> 초 표시 (끄면 기기 부담이 줄어요)</label>
-      <label class="chk"><input type="checkbox" name="autoMode"> 네트워크로 회사/집 자동 전환</label>
+      <input type="checkbox" name="autoMode" class="hide">
     </div>
     <div class="row">
       <label>회의 알림 (몇 분 전, 0이면 끔)<input type="number" min="0" max="60" name="alertMin"></label>
@@ -819,7 +815,8 @@ if (!saved.modes && saved.lat != null) { // 이전 버전 설정 옮기기
   ['work','home'].forEach(function(m){ cfg.modes[m].place = saved.place; cfg.modes[m].lat = saved.lat; cfg.modes[m].lon = saved.lon; });
 }
 delete cfg.place; delete cfg.lat; delete cfg.lon;
-function M(){ return cfg.modes[cfg.mode] || cfg.modes.work; }
+cfg.mode = 'work'; cfg.autoMode = false; // 사무실 전용 (집 모드 없앰)
+function M(){ return cfg.modes.work; }
 function saveCfg(){ store.set('dash.cfg', cfg); }
 
 /* 설정 가져오기: 주소 끝에 #cfg=<base64 JSON>을 붙여 열면 저장하고 주소에서 지움 (긴 URL·키를 기기에서 타이핑하지 않도록) */
@@ -2493,13 +2490,18 @@ function renderOil(){
   b.type = 'button'; b.id = 'kioskHome';
   var who = ''; try { who = sessionStorage.getItem('kioskWho') || ''; } catch (e) {}
   b.textContent = '🏠 출퇴근 홈' + (who ? ' · ' + who : '');
-  b.style.cssText = 'position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);z-index:30;background:#2f6fe4;color:#fff;border:none;border-radius:99px;padding:.9rem 1.6rem;font-size:1.15rem;font-weight:800;box-shadow:0 6px 20px rgba(0,0,0,.35)';
+  b.style.cssText = 'position:fixed;left:1rem;bottom:1rem;z-index:9;background:#2f6fe4;color:#fff;border:none;border-radius:99px;padding:.9rem 1.6rem;font-size:1.15rem;font-weight:800;box-shadow:0 6px 20px rgba(0,0,0,.35)';
   document.body.appendChild(b);
   function home(){ location.href = back; }
   b.onclick = home;
   var last = Date.now();
   ['pointerdown','keydown'].forEach(function(t){ document.addEventListener(t, function(){ last = Date.now(); }, true); });
-  setInterval(function(){ if (Date.now() - last > 3 * 60e3) home(); }, 5e3);
+  setInterval(function(){
+    if (Date.now() - last > 3 * 60e3) home();
+    // 설정 창이나 다른 창이 열려 있으면 버튼을 숨겨 아래 버튼(취소 등)을 가리지 않게
+    var busy = $('#settings').className === 'open' || [].some.call(document.querySelectorAll('.ovl'), function(o){ return !o.classList.contains('hide'); });
+    b.style.display = busy ? 'none' : '';
+  }, 500);
 })();
 /* ---------- 모드 (회사 / 집) ---------- */
 function applyMode(){
@@ -2513,14 +2515,14 @@ function applyMode(){
   loadWeather(); renderWork(); loadTransit(); renderParcels(); renderAtt();
   renderOffice();
 }
-$('#modeBtn').onclick = function(){ cfg.mode = cfg.mode === 'home' ? 'work' : 'home'; saveCfg(); applyMode(); };
+$('#modeBtn').onclick = function(){};
 
 /* 네트워크로 자동 전환: 회사·집의 공인 IP를 기억해 두고, 네트워크가 바뀌면 맞는 모드로 전환.
    같은 네트워크에 있는 동안에는 직접 바꾼 모드를 그대로 둡니다. */
 var lastIp = null;
 function getIp(){ return fetch('https://api.ipify.org?format=json').then(function(r){ return r.json(); }).then(function(j){ return j.ip; }); }
 function checkNetwork(){
-  if (!cfg.autoMode || !(cfg.modes.work.ip || cfg.modes.home.ip)) return;
+  return; // 사무실 전용
   getIp().then(function(ip){
     if (!ip || ip === lastIp) return;
     lastIp = ip;
@@ -2548,7 +2550,7 @@ var CARD_KEYS = ['weather','work','transit','agenda','todo','parcel','office','l
 function setField(name, v){ var el = form.elements[name]; if (!el) return; if (el.type === 'checkbox') el.checked = !!v; else el.value = v; }
 function openSettings(){
   var m = M();
-  $('#modeTitle').textContent = (cfg.mode === 'home' ? '🏠 집' : '🏢 회사') + ' 모드';
+  $('#modeTitle').textContent = '🏢 사무실';
   GLOBAL_KEYS.forEach(function(k){ setField(k, cfg[k]); });
   MODE_KEYS.forEach(function(k){ setField(k, m[k]); });
   CARD_KEYS.forEach(function(k){ setField('c_' + k, m.cards[k]); });
@@ -2593,7 +2595,7 @@ form.addEventListener('submit', function(ev){
   m.tStart = num(f.tStart.value, 0); m.tEnd = num(f.tEnd.value, 0);
   CARD_KEYS.forEach(function(k){ m.cards[k] = f['c_' + k].checked; });
   cfg.alertMin = Math.max(0, num(f.alertMin.value, 5));
-  cfg.autoMode = f.autoMode.checked;
+  cfg.autoMode = false;
   var nq = f.newsQuery.value.trim(), newsChanged = nq !== cfg.newsQuery || f.newsOn.checked !== cfg.newsOn;
   cfg.newsOn = f.newsOn.checked; cfg.newsQuery = nq;
   cfg.nightClock = f.nightClock.checked; cfg.nightOffWork = f.nightOffWork.checked;
