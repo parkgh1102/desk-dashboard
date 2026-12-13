@@ -233,7 +233,7 @@ function stateOf_(mine) {
   if (!last) return 'none';
   if (last.type === '휴가') return last.note === '반차' ? 'half' : 'vac';
   if (last.type === '출근') return last.note === '외근' ? 'field' : 'in';
-  return 'out';
+  return last.note === '조퇴' ? 'early' : 'out';
 }
 
 function day_(d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); }
@@ -259,7 +259,7 @@ function init_(p) {
     now: now.toISOString(),
     notices: notices_(now),
     faceVer: PropertiesService.getScriptProperties().getProperty('FACE_VER') || '',
-    recent: recs.slice(-8).reverse().map(r => ({ name: r.name, type: r.type === '출근' && r.note === '외근' ? '외근' : r.type === '휴가' && r.note === '반차' ? '반차' : r.type, time: clock_(r.t) })),
+    recent: recs.slice(-8).reverse().map(r => ({ name: r.name, type: r.type === '출근' && r.note === '외근' ? '외근' : r.type === '휴가' && r.note === '반차' ? '반차' : r.type === '퇴근' && r.note === '조퇴' ? '조퇴' : r.type, time: clock_(r.t) })),
     staff: staff.map(s => {
       const mine = recs.filter(r => r.name === s.name);
       const last = mine[mine.length - 1];
@@ -270,7 +270,7 @@ function init_(p) {
       const exp = sc ? sc.start : sched.has[s.name] ? '' : kind === 'holiday' ? '' : hhmm_(st.start);
       return {
         name: s.name,
-        state: state === 'field' ? 'in' : state === 'half' ? 'vac' : state, // 단말기 화면용
+        state: state === 'field' ? 'in' : state === 'half' ? 'vac' : state === 'early' ? 'out' : state, // 단말기 화면용
         detail: state,
         since: last ? clock_(last.t) : '',
         firstIn: firstIn ? clock_(firstIn.t) : '',
@@ -338,7 +338,7 @@ function punch_(p) {
   if (bad) return bad;
   const op = String(p.op || 'auto');
   const device = (String(p.device || '단말기').slice(0, 24) || '단말기') + (String(p.face || '') === '1' ? '·얼굴' : '');
-  if (['field', 'back', 'vac', 'half'].indexOf(op) >= 0) return admin_({ name: name, op: op === 'back' ? 'in' : op }, device);
+  if (['field', 'back', 'vac', 'half', 'early', 'undo'].indexOf(op) >= 0) return admin_({ name: name, op: op === 'back' ? 'in' : op }, device);
 
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
@@ -385,6 +385,7 @@ function admin_(p, src) {
   const by = src === '대시보드' ? '대시보드' : ''; // 단말기에서 본인 PIN으로 한 건 비고를 비움
   const name = String(p.name || '').trim(), op = String(p.op || '');
   if (!staff_().some(s => s.name === name)) return { ok: false, error: '직원 탭에 없는 이름이에요' };
+  if (src === '대시보드' && op !== 'fixout') { const bad = checkPin_(name, p.pin); if (bad) return bad; } // 대시보드에서도 본인 PIN 필요
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try { return adminCore_(name, op, src, by, p, new Date()); } finally { lock.releaseLock(); }
@@ -413,10 +414,10 @@ function adminCore_(name, op, src, by, p, now) {
       sh.appendRow([when, name, '퇴근', '대시보드', '사후 입력']);
       return { ok: true, name: name, type: '퇴근', time: date.slice(5).replace('-', '/') + ' ' + tm };
     }
-    const map = { in: ['출근', by], out: ['퇴근', by], field: ['출근', '외근'], vac: ['휴가', by], half: ['휴가', '반차'] };
+    const map = { in: ['출근', by], out: ['퇴근', by], early: ['퇴근', '조퇴'], field: ['출근', '외근'], vac: ['휴가', by], half: ['휴가', '반차'] };
     const m = map[op];
     if (!m) return { ok: false, error: '알 수 없는 동작' };
-    if (op === 'out' && (!last || last.type !== '출근')) return { ok: false, error: '출근 기록이 없어서 퇴근 처리할 수 없어요' };
+    if ((op === 'out' || op === 'early') && (!last || last.type !== '출근')) return { ok: false, error: '출근 기록이 없어서 퇴근 처리할 수 없어요' };
     if ((op === 'in' || op === 'field') && last && last.type === '출근' && (last.note === '외근') === (op === 'field')) return { ok: false, error: '이미 ' + (op === 'field' ? '외근' : '근무') + ' 중이에요' };
     if ((op === 'vac' || op === 'half') && mine.some(r => r.type === '휴가')) return { ok: false, error: '이미 휴가·반차로 처리돼 있어요' };
     if (op === 'vac' || op === 'half') CacheService.getScriptCache().remove('leave_' + now.getFullYear());
@@ -426,7 +427,7 @@ function adminCore_(name, op, src, by, p, now) {
       return { ok: true, name: name, type: op === 'field' ? '외근' : '출근', time: clock_(last.t) };
     }
     sh.appendRow([now, name, m[0], src, m[1]]);
-    return { ok: true, name: name, type: op === 'field' ? '외근' : op === 'half' ? '반차' : m[0], time: clock_(now) };
+    return { ok: true, name: name, type: op === 'field' ? '외근' : op === 'half' ? '반차' : op === 'early' ? '조퇴' : m[0], time: clock_(now) };
   }
 }
 
@@ -443,7 +444,7 @@ function me_(p) {
   const last = mine[mine.length - 1];
   const firstIn = mine.filter(r => r.type === '출근')[0];
   const st0 = stateOf_(mine);
-  const out = { ok: true, name: name, month: rep.month, state: st0 === 'field' ? 'in' : st0, detail: st0,
+  const out = { ok: true, name: name, month: rep.month, state: st0 === 'field' ? 'in' : st0 === 'early' ? 'out' : st0 === 'half' ? 'vac' : st0, detail: st0,
     firstIn: firstIn ? clock_(firstIn.t) : '', lastOut: last && last.type === '퇴근' ? clock_(last.t) : '',
     days: sum.days || 0, otMin: sum.ot || 0, nightMin: sum.night || 0, holMin: sum.hol || 0, pay: sum.pay || 0,
     hasWage: person.wage > 0, late: sum.late || 0, miss: sum.miss || 0, unit: st.unit,

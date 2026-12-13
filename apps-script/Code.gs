@@ -256,8 +256,9 @@ function office_() {
 // 사무실 카드에서 출근·퇴근·외근·휴가·취소 대신 처리 (출퇴근 시스템 action=admin)
 function officeOp_(p) {
   if (!ATT_URL || !ATT_KEY) return { ok: false, error: 'not-configured' };
-  if (['in', 'out', 'field', 'vac', 'half', 'undo', 'fixout'].indexOf(p.op) < 0) return { ok: false, error: '알 수 없는 동작' };
+  if (['in', 'out', 'early', 'field', 'vac', 'half', 'undo', 'fixout'].indexOf(p.op) < 0) return { ok: false, error: '알 수 없는 동작' };
   const url = ATT_URL + '?key=' + encodeURIComponent(ATT_KEY) + '&action=admin&op=' + p.op + '&name=' + encodeURIComponent(String(p.name || '')) +
+    '&pin=' + encodeURIComponent(String(p.pin || '')) +
     (p.op === 'fixout' ? '&date=' + encodeURIComponent(String(p.date || '')) + '&time=' + encodeURIComponent(String(p.time || '')) : '');
   let r;
   try { r = JSON.parse(UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true }).getContentText()); }

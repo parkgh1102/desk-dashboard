@@ -62,11 +62,12 @@ input,select{font:inherit;color:var(--text)}
 .bar h2{font-size:1.8rem;font-weight:800;flex:1;letter-spacing:-.02em}
 .bar .clk{font-size:1.5rem;font-weight:800;font-variant-numeric:tabular-nums}
 /* 탭 */
-.seg{display:grid;grid-template-columns:1fr 1fr;background:rgba(255,255,255,.45);border-radius:1.3rem;padding:.35rem;flex:none}
+.seg{display:grid;grid-template-columns:1fr 1fr 1fr;background:rgba(255,255,255,.45);border-radius:1.3rem;padding:.35rem;flex:none}
 .seg button{padding:1rem 0;border-radius:1rem;font-size:1.3rem;font-weight:700;color:var(--muted)}
 .seg button.on{background:#fff;color:var(--blue);box-shadow:0 3px 10px rgba(60,90,150,.12)}
 .seg button.on[data-m="out"]{color:var(--purple)}
 .seg button.on[data-m="in"]{color:var(--green)}
+.seg button.on[data-m="early"]{color:var(--orange)}
 #pGuide{text-align:center;font-size:1.15rem;color:var(--muted);flex:none}
 #pGuide b{color:var(--text)}
 .faceBig{flex:none;display:flex;align-items:center;justify-content:center;gap:.8rem;background:var(--blue);color:#fff;border-radius:1.3rem;padding:1.1rem;font-size:1.45rem;font-weight:800;box-shadow:0 6px 18px rgba(47,111,228,.3)}
@@ -76,6 +77,7 @@ input,select{font:inherit;color:var(--text)}
 .nb small{font-size:.98rem;color:var(--dim);display:flex;align-items:center;gap:.4rem;min-width:0}
 .nb small i{width:.7rem;height:.7rem;border-radius:50%;background:var(--dim);flex:none}
 .nb.in{border-color:rgba(31,164,99,.35)}.nb.in small{color:var(--green)}.nb.in small i{background:var(--green)}
+.nb.field small,.nb.early small{color:var(--orange)}.nb.early small i{background:var(--orange)}
 .nb.field small{color:var(--orange)}.nb.field small i{background:var(--orange)}
 .nb.out small i{background:var(--blue)}
 .nb.vac small,.nb.half small{color:var(--purple)}.nb.vac small i,.nb.half small i{background:var(--purple)}
@@ -84,13 +86,13 @@ input,select{font:inherit;color:var(--text)}
 .rr{display:flex;align-items:center;gap:.7rem;padding:.45rem 0;border-top:1px solid var(--line);font-size:1.1rem}
 .rr:first-of-type{border-top:none}
 .rr .tg{font-size:.9rem;font-weight:800;border-radius:.6rem;padding:.2rem .55rem;background:var(--green2);color:var(--green);flex:none}
-.rr .tg.퇴근{background:var(--blue2);color:var(--blue)}.rr .tg.외근{background:var(--orange2);color:var(--orange)}.rr .tg.휴가,.rr .tg.반차{background:var(--purple2);color:var(--purple)}
+.rr .tg.퇴근{background:var(--blue2);color:var(--blue)}.rr .tg.조퇴,.rr .tg.외근{background:var(--orange2);color:var(--orange)}.rr .tg.휴가,.rr .tg.반차{background:var(--purple2);color:var(--purple)}
 .rr b{flex:1;font-weight:700}
 .rr span{color:var(--dim);font-variant-numeric:tabular-nums}
 /* 내 화면 */
 #me .body{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:.9rem;padding-bottom:.5rem}
 .stchip{border-radius:99px;padding:.5rem 1rem;font-size:1.05rem;font-weight:800;background:var(--green2);color:var(--green);white-space:nowrap}
-.stchip.field{background:var(--orange2);color:var(--orange)}.stchip.out{background:var(--blue2);color:var(--blue)}
+.stchip.field,.stchip.early{background:var(--orange2);color:var(--orange)}.stchip.out{background:var(--blue2);color:var(--blue)}
 .stchip.vac,.stchip.half{background:var(--purple2);color:var(--purple)}.stchip.none{background:rgba(255,255,255,.6);color:var(--muted)}
 .today{padding:1.1rem 1.3rem;display:flex;gap:.8rem;flex:none}
 .today div{flex:1;min-width:0}
@@ -282,6 +284,7 @@ input,select{font:inherit;color:var(--text)}
   <div class="seg" id="seg">
     <button type="button" data-m="in" class="on">☀️ 출근</button>
     <button type="button" data-m="out">🌙 퇴근</button>
+    <button type="button" data-m="early">🌆 조퇴</button>
   </div>
   <button type="button" class="faceBig tap hide" id="faceAny">😀 얼굴로 출근 · 퇴근</button>
   <div id="pGuide"></div>
@@ -502,7 +505,7 @@ function load(){
 }
 function stShort(s){
   // 보안: 다른 사람이 볼 수 있는 화면이라 시각은 숨기고 상태만
-  return s.detail === 'field' ? '외근' : s.state === 'in' ? '출근' : s.state === 'out' ? '퇴근' :
+  return s.detail === 'field' ? '외근' : s.detail === 'early' ? '조퇴' : s.state === 'in' ? '출근' : s.state === 'out' ? '퇴근' :
     s.detail === 'half' ? '반차' : s.state === 'vac' ? '휴가' : '미출근';
 }
 function render(){
@@ -524,7 +527,7 @@ function byName(n){ return staff.filter(function(s){ return s.name === n; })[0] 
 
 /* ---------- 이름 고르기 ---------- */
 var mode = 'punch', pmode = 'in', workStart = 540, workEnd = 1080;
-var GUIDE = { in:'이름을 누르면 출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>', out:'이름을 누르면 출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>' };
+var GUIDE = { in:'이름을 누르면 출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>', out:'이름을 누르면 출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>', early:'이름을 누르면 <b>조퇴</b>로 기록해요' };
 // 기본 탭: 근무 시간 절반 전엔 출근, 그 뒤엔 퇴근
 function defMode(){ var d = new Date(), m = d.getHours() * 60 + d.getMinutes(); return m < (workStart + workEnd) / 2 ? 'in' : 'out'; }
 function openNames(m){
@@ -592,7 +595,7 @@ $('#tMe').onclick = function(){ openNames('me'); };
 
 /* ---------- 인증 (PIN 또는 얼굴) ---------- */
 var who = null, pin = '', task = null, pinT = null;
-var OPNAME = { auto:'', in:'출근', out:'퇴근', field:'외근', back:'사무실 복귀', vac:'휴가', half:'반차' };
+var OPNAME = { auto:'', in:'출근', out:'퇴근', early:'조퇴', field:'외근', back:'사무실 복귀', vac:'휴가', half:'반차', undo:'마지막 기록 취소' };
 (function(){
   var keys = ['1','2','3','4','5','6','7','8','9','취소','0','⌫'];
   $('#pad').innerHTML = keys.map(function(k){ return '<button type="button" class="' + (/\d/.test(k) ? '' : 'fn') + '" data-k="' + k + '">' + k + '</button>'; }).join('');
@@ -729,7 +732,11 @@ function showFail(msg){
 }
 function afterTask(s, t, j){
   if (t.kind === 'auth') { openMe(j); return; }
-  if (t.kind === 'punch') { showResult(j, t.op, view === 'me'); load(); if (view === 'me') refreshMe(); return; }
+  if (t.kind === 'punch') {
+    if (j.undone) showResultSimple('↩', '기록 취소', '', '<b>' + esc(s.name) + '</b>님 마지막 기록(' + esc(String(j.undone).split(' ')[0]) + ')을 지웠어요');
+    else showResult(j, t.op, view === 'me');
+    load(); if (view === 'me') refreshMe(); return;
+  }
   if (t.kind === 'reserve') {
     closePlan();
     var ap = (j.applied || []).length;
@@ -748,7 +755,7 @@ function showResult(j, op, inMe){
   var etc = j.type !== '출근' && j.type !== '퇴근';
   var inn = j.type === '출근';
   $('#result').className = 'modal open ' + (etc ? 'etc' : inn ? 'in' : 'out');
-  $('#rIcon').textContent = { '출근':'☀️', '퇴근':'🌙', '외근':'🚗', '휴가':'🌴', '반차':'🌗' }[j.type] || '✅';
+  $('#rIcon').textContent = { '출근':'☀️', '퇴근':'🌙', '조퇴':'🌆', '외근':'🚗', '휴가':'🌴', '반차':'🌗' }[j.type] || '✅';
   fillResult(j, op);
   resWho = j.name;
   // 출근하면: 홈으로 / 대시보드로 고르기
@@ -810,7 +817,7 @@ function openDash(name){
 
 /* ---------- 내 화면 ---------- */
 var me = null;
-var ST = { in:'근무 중', field:'외근 중', out:'퇴근', vac:'휴가', half:'반차', none:'미출근' };
+var ST = { in:'근무 중', field:'외근 중', out:'퇴근', early:'조퇴', vac:'휴가', half:'반차', none:'미출근' };
 // 비밀번호 없이 열기: 버튼만 (상태는 단말기 목록 기준)
 function openMeLite(name){
   var s = byName(name); if (!s) return;
@@ -828,7 +835,7 @@ function refreshMe(){
 function renderActs(d){
   var working = d === 'in' || d === 'field';
   var acts = [];
-  if (working) acts.push(['out', 'out', '🌙', '퇴근', '지금 퇴근']);
+  if (working) { acts.push(['out', 'out', '🌙', '퇴근', '지금 퇴근']); acts.push(['early', '', '🌆', '조퇴', '일찍 퇴근']); }
   else acts.push(['in', 'in', '☀️', '출근', d === 'out' ? '다시 출근' : '지금 출근']);
   if (d === 'field') acts.push(['back', '', '🏢', '사무실 복귀', '외근 끝내기']);
   else acts.push(['field', '', '🚗', '외근', '날짜·시간 정하기']);
@@ -1197,8 +1204,22 @@ form.addEventListener('submit', function(ev){
   faces.ver = null; load();
 });
 
+/* ---------- 대시보드에서 넘어온 요청: ?act=출퇴근동작&who=이름 → 인증 → 처리 → 홈 ---------- */
+var pendAct = (function(){
+  var q = location.search.match(/[?&]act=([a-z]+)&who=([^&]+)/);
+  if (!q) return null;
+  try { history.replaceState(null, '', location.pathname); } catch (e) {}
+  return { op:q[1], who:decodeURIComponent(q[2]) };
+})();
+function runPendAct(){
+  if (!pendAct) return;
+  var a = pendAct; pendAct = null;
+  var s = byName(a.who); if (!s || !OPNAME.hasOwnProperty(a.op)) return;
+  askAuth(s, { kind:'punch', op:a.op });
+}
+
 /* ---------- 주기 작업 ---------- */
-load();
+load().then(runPendAct);
 setInterval(function(){ if (!modalOpen()) load(); }, 60e3);
 // 화면 번인 방지로 살짝 이동
 setInterval(function(){ var x = (Math.random() * 6 - 3).toFixed(1), y = (Math.random() * 6 - 3).toFixed(1); $('#home').style.transform = 'translate(' + x + 'px,' + y + 'px)'; }, 180e3);
