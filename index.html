@@ -139,6 +139,46 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 .ta2{color:var(--dim);font-size:.78rem}
 .terr{color:var(--warn);font-size:.9rem;padding:.3rem 0}
 
+/* 버스 노선 · 지도 */
+.trow.tap{cursor:pointer}
+.trow.tap:active{background:var(--panel2)}
+.rbadge{display:inline-block;font-size:.72rem;font-weight:800;color:#fff;border-radius:6px;padding:.12rem .4rem;margin-right:.35rem;vertical-align:.08rem}
+.ovl{position:fixed;inset:0;z-index:10;background:var(--bg);display:flex;flex-direction:column}
+.ovh{display:flex;align-items:center;gap:.6rem;padding:.6rem .8rem;border-bottom:1px solid var(--line);flex:none}
+.ovh .t{flex:1;min-width:0}
+.ovh .t b{font-size:1.3rem;font-weight:800}
+.ovh .t span{display:block;font-size:.8rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bmUpd{font-size:.75rem;color:var(--dim);white-space:nowrap}
+.bmb{flex:1;display:flex;flex-direction:column;min-height:0}
+body:not(.portrait) .bmb{flex-direction:row}
+#bmMap{flex:1.25;min-height:0;background:var(--panel2);position:relative}
+#bmMap .merr{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);padding:1rem;text-align:center}
+#bmList{flex:1;overflow-y:auto;min-height:0;scrollbar-width:none;border-top:1px solid var(--line)}
+#bmList::-webkit-scrollbar{display:none}
+body:not(.portrait) #bmList{flex:0 0 42%;border-top:none;border-left:1px solid var(--line)}
+.bst{display:flex;align-items:center;gap:.65rem;padding:.55rem .9rem;border-bottom:1px solid var(--line);font-size:.95rem;cursor:pointer}
+.bst .dot{width:.75rem;height:.75rem;border-radius:50%;border:2px solid var(--dim);flex:none;background:var(--panel)}
+.bst .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bst .ars{font-size:.72rem;color:var(--dim);margin-left:.3rem}
+.bst.me{background:rgba(76,141,255,.15)}
+.bst.me .dot{border-color:var(--accent);background:var(--accent)}
+.bst.me .nm{font-weight:800}
+.bst .bus{flex:none;font-size:.75rem;font-weight:800;color:#fff;background:var(--good);border-radius:99px;padding:.15rem .55rem;white-space:nowrap}
+.bst .bus.mv{background:var(--accent)}
+.bturn{font-size:.75rem;color:var(--dim);text-align:center;padding:.35rem;background:var(--panel2)}
+.mbus{background:#fff;color:#111;border:2px solid #222;border-radius:99px;padding:1px 7px;font:700 12px/1.4 sans-serif;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.mme{background:#2f6fe4;color:#fff;border-radius:8px;padding:2px 8px;font:700 12px/1.4 sans-serif;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.mst{width:9px;height:9px;border-radius:50%;background:#fff;border:2px solid #555}
+#bsForm{display:flex;gap:.5rem;flex:1}
+#bsQ{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:0 .9rem;height:2.7rem;font-size:1.1rem;outline:none;-webkit-user-select:text;user-select:text}
+#bsQ:focus{border-color:var(--accent)}
+#bsList{flex:1;overflow-y:auto;min-height:0}
+.bsr{display:flex;align-items:center;gap:.7rem;padding:.75rem 1rem;border-bottom:1px solid var(--line);cursor:pointer}
+.bsr:active{background:var(--panel2)}
+.bsr .nm{font-size:1.15rem;font-weight:800;min-width:4.5rem}
+.bsr .ft{flex:1;min-width:0;font-size:.85rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bsr .rg{font-size:.72rem;color:var(--dim);white-space:nowrap}
+
 /* 일정 */
 #agenda{flex:1.4;display:flex;flex-direction:column}
 .badge{display:flex;align-items:center;gap:.4rem;font-size:.85rem;color:var(--muted);font-weight:600}
@@ -264,6 +304,7 @@ body.portrait #clock{flex:none}
         <span class="sp"></span>
         <button class="iconbtn" id="modeBtn" title="회사/집 모드 전환">🏢</button>
         <button class="iconbtn" id="themeBtn" title="다크/라이트 전환">☀︎</button>
+        <button class="iconbtn" id="busBtn" title="버스 노선 검색">🚌</button>
         <button class="iconbtn" id="refreshBtn" title="새로고침">⟳</button>
         <button class="iconbtn" id="gear" title="설정">⚙︎</button>
       </div>
@@ -348,6 +389,16 @@ body.portrait #clock{flex:none}
 
 <div id="meet" class="hide" title="탭하면 닫기"></div>
 
+<div id="bm" class="ovl hide">
+  <div class="ovh"><span class="tline" id="bmBadge"></span><div class="t"><b id="bmName"></b><span id="bmSub"></span></div><span id="bmUpd"></span><button class="iconbtn" id="bmClose" title="닫기">✕</button></div>
+  <div class="bmb"><div id="bmMap"></div><div id="bmList"></div></div>
+</div>
+
+<div id="bs" class="ovl hide">
+  <div class="ovh"><form id="bsForm" autocomplete="off"><input id="bsQ" placeholder="버스 번호 (예: 7770, M4102, 9401)" maxlength="20"><button class="btn" type="submit">검색</button></form><button class="iconbtn" id="bsClose" title="닫기">✕</button></div>
+  <div id="bsList"></div>
+</div>
+
 <div id="settings">
   <form class="modal" id="setForm">
     <h2>설정</h2>
@@ -368,7 +419,7 @@ body.portrait #clock{flex:none}
       <label class="chk"><input type="checkbox" name="c_parcel"> 택배</label>
     </div>
     <div class="row">
-      <label>버스 정류장 번호 (5자리)<input type="text" name="bus" inputmode="numeric" placeholder="예: 23285"></label>
+      <label>버스 정류장 번호 (5자리, 서울·경기)<input type="text" name="bus" placeholder="예: 23285 · 경기 정류장이 겹치면 '경기 23285'"></label>
       <label>지하철역 이름<input type="text" name="subway" placeholder="예: 강남"></label>
     </div>
     <div class="row">
@@ -793,8 +844,9 @@ function renderTransit(){
     html += '<div class="tname">🚌 ' + esc(b.station || m.bus) + '</div>';
     if (b.error) html += '<div class="terr">⚠ ' + esc(b.error) + '</div>';
     else if (!b.items || !b.items.length) html += '<div class="empty">도착 정보 없음</div>';
-    else html += b.items.slice(0, 6).map(function(it){
-      return '<div class="trow"><span class="trt">' + esc(it.route) + '</span><span class="tdir">' + esc(it.dir) + '</span>' +
+    else html += b.items.slice(0, 8).map(function(it){
+      var tap = it.rid ? ' tap" data-src="' + esc(it.src) + '" data-rid="' + esc(it.rid) + '" data-seq="' + (+it.seq || 0) + '" data-name="' + esc(it.route) + '" data-type="' + (+it.type || 0) + '" data-gtype="' + (+it.gtype || 0) : '';
+      return '<div class="trow' + tap + '"><span class="trt" style="color:' + routeColor(it) + '">' + esc(it.route) + '</span><span class="tdir">' + esc(it.dir) + '</span>' +
         '<span class="tarr"><div class="ta1">' + esc(it.a1) + '</div><div class="ta2">' + esc(it.a2) + '</div></span></div>';
     }).join('');
   }
@@ -811,6 +863,189 @@ function renderTransit(){
   }
   body.innerHTML = html;
 }
+
+$('#tBody').addEventListener('click', function(ev){
+  var row = ev.target.closest('.trow.tap'); if (!row) return;
+  var d = function(k){ return row.getAttribute('data-' + k); };
+  openRoute({ src:d('src'), rid:d('rid'), seq:+d('seq'), name:d('name'), type:+d('type'), gtype:+d('gtype'), station:(transit && transit.bus && transit.bus.station) || '' });
+});
+
+/* ---------- 버스 노선 검색 · 카카오맵 실시간 위치 ---------- */
+var KAKAO_JS = '1da7545576f5b981122d14c73b505e10'; // 카카오 JavaScript 키 (parkgh1102.github.io 도메인에서만 동작)
+var S_TYPE = { 1:['공항','#8B5A2B'], 2:['마을','#53B332'], 3:['간선','#3D5BAB'], 4:['지선','#5BB025'], 5:['순환','#F2B70A'], 6:['광역','#E60012'], 7:['인천','#3D5BAB'], 8:['경기','#E60012'], 0:['공용','#777'] };
+var G_TYPE = { 11:['직행좌석','#E60012'], 12:['좌석','#0075C8'], 13:['일반','#33A67C'], 14:['광역급행','#00A0E9'], 15:['따복','#9A6292'], 16:['경기순환','#F2B70A'],
+  21:['농어촌직행','#E60012'], 22:['농어촌좌석','#0075C8'], 23:['농어촌','#33A67C'], 30:['마을','#F2B70A'], 41:['고속시외','#8B5A2B'], 42:['좌석시외','#8B5A2B'], 43:['일반시외','#8B5A2B'],
+  51:['공항리무진','#8B5A2B'], 52:['좌석공항','#8B5A2B'], 53:['일반공항','#8B5A2B'] };
+function routeKind(o){ return (o.gtype && G_TYPE[o.gtype]) || (o.type != null && o.src !== 'g' && S_TYPE[o.type]) || (o.type === 8 ? S_TYPE[8] : null) || ['버스','#777']; }
+function routeColor(o){ return routeKind(o)[1]; }
+
+var kakaoState = 0, kakaoWait = [];
+function loadKakao(cb){
+  if (kakaoState === 2) return cb(true);
+  kakaoWait.push(cb);
+  if (kakaoState === 1) return;
+  kakaoState = 1;
+  var sc = document.createElement('script');
+  sc.src = 'https://dapi.kakao.com/v2/maps/sdk.js?appkey=' + KAKAO_JS + '&autoload=false';
+  sc.onload = function(){ try { kakao.maps.load(function(){ kakaoState = 2; flush(true); }); } catch(e) { kakaoState = 0; flush(false); } };
+  sc.onerror = function(){ kakaoState = 0; sc.remove(); flush(false); };
+  document.head.appendChild(sc);
+  function flush(ok){ var w = kakaoWait; kakaoWait = []; w.forEach(function(f){ f(ok); }); }
+}
+
+var bm = { open:false, map:null, data:null, timer:0, objs:[], busObjs:[], scrolled:false };
+function openRoute(o){
+  closeSearch();
+  bm.o = o; bm.open = true; bm.data = null; bm.scrolled = false;
+  var k = routeKind(o);
+  $('#bmBadge').textContent = k[0]; $('#bmBadge').style.background = k[1];
+  $('#bmName').textContent = o.name;
+  $('#bmSub').textContent = o.station ? '📍 ' + o.station : '';
+  $('#bmUpd').textContent = '';
+  $('#bmList').innerHTML = '<div class="empty" style="padding:1rem">불러오는 중…</div>';
+  $('#bmMap').innerHTML = '';
+  show($('#bm'), true);
+  fetch(api('route', { src:o.src, rid:o.rid })).then(function(r){ return r.json(); }).then(function(j){
+    if (!bm.open || bm.o !== o) return;
+    if (!j.ok) throw new Error(j.error || '노선 정보 오류');
+    bm.data = j; renderRouteList(); $('#bmUpd').textContent = hm(new Date()) + ' 기준';
+    loadKakao(function(ok){
+      if (!bm.open || bm.o !== o) return;
+      if (!ok) { $('#bmMap').innerHTML = '<div class="merr">지도를 불러오지 못했어요<br>(인터넷 연결 또는 카카오 키·도메인 확인)</div>'; return; }
+      drawRouteMap();
+    });
+  }).catch(function(err){ if (bm.open) $('#bmList').innerHTML = '<div class="terr" style="padding:1rem">⚠ ' + esc(err.message || '연결 실패') + '</div>'; });
+  clearInterval(bm.timer);
+  bm.timer = setInterval(refreshBuses, 20e3);
+}
+function refreshBuses(){
+  if (!bm.open || !bm.data || document.hidden) return;
+  var o = bm.o;
+  fetch(api('route', { src:o.src, rid:o.rid, part:'live' })).then(function(r){ return r.json(); }).then(function(j){
+    if (!bm.open || bm.o !== o || !j.ok) return;
+    bm.data.buses = j.buses; renderRouteList(); drawBuses();
+    $('#bmUpd').textContent = hm(new Date()) + ' 기준';
+  }).catch(function(){});
+}
+function closeRoute(){
+  bm.open = false; clearInterval(bm.timer);
+  bm.objs.concat(bm.busObjs).forEach(function(x){ try { x.setMap(null); } catch(e) {} });
+  bm.objs = []; bm.busObjs = []; bm.map = null;
+  $('#bmMap').innerHTML = ''; $('#bmList').innerHTML = '';
+  show($('#bm'), false);
+}
+$('#bmClose').onclick = closeRoute;
+
+function stationBySeq(){ var m = {}; (bm.data.stations || []).forEach(function(s){ m[s.seq] = s; }); return m; }
+function busLabel(b){
+  var p = String(b.plate || '').replace(/^\D+/, '').slice(-4);
+  return '🚌' + (p ? ' ' + p : '') + (b.seat >= 0 && bm.o.src === 'g' && (bm.o.gtype && G_TYPE[bm.o.gtype] && /좌석|급행|리무진|시외/.test(G_TYPE[bm.o.gtype][0])) ? ' · ' + b.seat + '석' : '');
+}
+function renderRouteList(){
+  var d = bm.data, me = bm.o.seq, buses = d.buses || [];
+  var at = {};
+  buses.forEach(function(b){ (at[b.seq] = at[b.seq] || []).push(b); });
+  // 내 정류장에 가장 가까운 (아직 지나지 않은) 버스
+  if (me) {
+    var near = buses.filter(function(b){ return b.seq <= me; }).sort(function(a, b){ return b.seq - a.seq; })[0];
+    var sub = (bm.o.station ? '📍 ' + bm.o.station + ' · ' : '');
+    $('#bmSub').textContent = sub + (near ? (me - near.seq === 0 ? '버스가 정류장에 있어요' : '가장 가까운 버스 ' + (me - near.seq) + '정거장 전') : '오는 버스 없음') + ' · 운행 ' + buses.length + '대';
+  } else {
+    var real = d.stations.filter(function(s){ return !/\(경유\)/.test(s.name); });
+    var a = bm.o.from || (real[0] || {}).name, z = bm.o.to || (real[real.length - 1] || {}).name;
+    $('#bmSub').textContent = (a ? a + ' ↔ ' + z + ' · ' : '') + '운행 ' + buses.length + '대';
+  }
+  var html = '', lastDir = null;
+  d.stations.forEach(function(s, i){
+    if (s.dir && lastDir && s.dir !== lastDir) html += '<div class="bturn">↩ 회차 · ' + esc(s.dir) + ' 방면</div>';
+    lastDir = s.dir || lastDir;
+    var bs = at[s.seq] || [];
+    html += '<div class="bst' + (s.seq === me ? ' me' : '') + '" data-seq="' + s.seq + '"><span class="dot"></span><span class="nm">' + esc(s.name) +
+      (s.ars ? '<span class="ars">' + esc(s.ars) + '</span>' : '') + '</span>' +
+      bs.map(function(b){ return '<span class="bus' + (b.at ? '' : ' mv') + '">' + esc(busLabel(b)) + '</span>'; }).join('') + '</div>';
+    if (s.turn && i < d.stations.length - 1) html += '<div class="bturn">↩ 회차</div>';
+  });
+  var box = $('#bmList'), keep = box.scrollTop;
+  box.innerHTML = html;
+  if (!bm.scrolled && me) {
+    var el = box.querySelector('.bst.me');
+    if (el) box.scrollTop = Math.max(0, el.offsetTop - box.clientHeight / 2);
+    bm.scrolled = true;
+  } else box.scrollTop = keep;
+}
+$('#bmList').addEventListener('click', function(ev){
+  var row = ev.target.closest('.bst'); if (!row || !bm.map) return;
+  var s = stationBySeq()[+row.getAttribute('data-seq')];
+  if (s && s.x) { bm.map.setLevel(4); bm.map.panTo(new kakao.maps.LatLng(s.y, s.x)); }
+});
+function drawRouteMap(){
+  var d = bm.data, el = $('#bmMap'), K = kakao.maps;
+  var pts = (d.line && d.line.length ? d.line : d.stations.map(function(s){ return [s.x, s.y]; })).filter(function(p){ return p[0] && p[1]; });
+  if (!pts.length) { el.innerHTML = '<div class="merr">경로 정보가 없어요</div>'; return; }
+  var path = pts.map(function(p){ return new K.LatLng(p[1], p[0]); });
+  var map = bm.map = new K.Map(el, { center:path[0], level:7 });
+  var color = routeColor(bm.o);
+  bm.objs.push(new K.Polyline({ map:map, path:path, strokeWeight:5, strokeColor:color, strokeOpacity:.85 }));
+  var meS = null;
+  d.stations.forEach(function(s){
+    if (!s.x) return;
+    if (s.seq === bm.o.seq) meS = s;
+    var dot = document.createElement('div'); dot.className = 'mst'; dot.title = s.name;
+    bm.objs.push(new K.CustomOverlay({ map:map, position:new K.LatLng(s.y, s.x), content:dot, zIndex:1 }));
+  });
+  if (meS) {
+    var me = document.createElement('div'); me.className = 'mme'; me.textContent = '📍 ' + meS.name;
+    bm.objs.push(new K.CustomOverlay({ map:map, position:new K.LatLng(meS.y, meS.x), content:me, yAnchor:1.6, zIndex:5 }));
+    map.setLevel(6); map.setCenter(new K.LatLng(meS.y, meS.x));
+  } else {
+    var bounds = new K.LatLngBounds(); path.forEach(function(p){ bounds.extend(p); }); map.setBounds(bounds);
+  }
+  drawBuses();
+}
+function drawBuses(){
+  if (!bm.map) return;
+  var K = kakao.maps, seqs = stationBySeq();
+  bm.busObjs.forEach(function(x){ x.setMap(null); }); bm.busObjs = [];
+  (bm.data.buses || []).forEach(function(b){
+    var x = b.x, y = b.y;
+    if (!x || !y) { var s = seqs[b.seq]; if (!s) return; x = s.x; y = s.y; }
+    var el = document.createElement('div'); el.className = 'mbus'; el.textContent = busLabel(b);
+    bm.busObjs.push(new K.CustomOverlay({ map:bm.map, position:new K.LatLng(y, x), content:el, yAnchor:.5, zIndex:4 }));
+  });
+}
+window.addEventListener('resize', function(){ if (bm.map) setTimeout(function(){ try { bm.map.relayout(); } catch(e) {} }, 300); });
+
+/* 노선 검색 */
+function openSearch(){
+  if (!cfg.scriptUrl) { openSettings(); return; }
+  show($('#bs'), true);
+  if (!$('#bsList').innerHTML) $('#bsList').innerHTML = '<div class="hint" style="padding:1rem">버스 번호를 입력하면 서울·경기 노선을 찾아요.<br>노선을 누르면 지도에서 지금 달리는 버스 위치를 볼 수 있어요.</div>';
+  setTimeout(function(){ $('#bsQ').focus(); }, 100);
+}
+function closeSearch(){ $('#bsQ').blur(); show($('#bs'), false); }
+var bsItems = [];
+$('#busBtn').onclick = openSearch;
+$('#bsClose').onclick = closeSearch;
+$('#bsForm').addEventListener('submit', function(ev){
+  ev.preventDefault();
+  var q = $('#bsQ').value.trim(); if (!q) return;
+  $('#bsQ').blur();
+  $('#bsList').innerHTML = '<div class="empty" style="padding:1rem">찾는 중…</div>';
+  fetch(api('busfind', { q:q })).then(function(r){ return r.json(); }).then(function(j){
+    bsItems = j.items || [];
+    if (!bsItems.length) { $('#bsList').innerHTML = '<div class="empty" style="padding:1rem">' + (j.error ? '⚠ ' + esc(j.error) : '찾는 노선이 없어요') + '</div>'; return; }
+    $('#bsList').innerHTML = bsItems.map(function(r, i){
+      var k = routeKind(r);
+      return '<div class="bsr" data-i="' + i + '"><span class="rbadge" style="background:' + k[1] + '">' + esc(k[0]) + '</span><span class="nm">' + esc(r.name) + '</span>' +
+        '<span class="ft">' + esc(r.from || '') + ' ↔ ' + esc(r.to || '') + '</span><span class="rg">' + esc(r.region || '') + '</span></div>';
+    }).join('');
+  }).catch(function(){ $('#bsList').innerHTML = '<div class="terr" style="padding:1rem">⚠ 연결 실패</div>'; });
+});
+$('#bsList').addEventListener('click', function(ev){
+  var row = ev.target.closest('.bsr'); if (!row) return;
+  var r = bsItems[+row.getAttribute('data-i')]; if (!r) return;
+  openRoute({ src:r.src, rid:r.rid, seq:0, name:r.name, type:r.type, gtype:r.gtype, station:'', from:r.from, to:r.to });
+});
 
 /* ---------- 일정 + 메일 + 메시지 (Apps Script) ---------- */
 var events = [], lastSync = null, syncErr = null, messages = [];
@@ -1347,7 +1582,8 @@ form.addEventListener('submit', function(ev){
   cfg.focusMin = Math.max(1, num(f.focusMin.value, 25)); cfg.breakMin = Math.max(1, num(f.breakMin.value, 5));
   m.place = f.place.value.trim() || '날씨';
   m.lat = num(f.lat.value, 37.5665); m.lon = num(f.lon.value, 126.9780);
-  m.bus = f.bus.value.replace(/\D/g, '');
+  var bv = f.bus.value, bd = bv.replace(/\D/g, '');
+  m.bus = bd ? (/경기/.test(bv) ? '경기 ' : '') + bd : '';
   m.subway = f.subway.value.trim().replace(/역$/, '');
   m.tStart = num(f.tStart.value, 0); m.tEnd = num(f.tEnd.value, 0);
   CARD_KEYS.forEach(function(k){ m.cards[k] = f['c_' + k].checked; });

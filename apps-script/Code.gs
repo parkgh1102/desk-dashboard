@@ -17,7 +17,9 @@ const CALENDAR_IDS = [];
 // 안 읽은 메일 수를 보여줄지 (false면 Gmail 권한을 쓰지 않음)
 const SHOW_GMAIL = false;
 
-// 버스: 공공데이터포털 "서울특별시_정류소정보조회 서비스" 인증키 (Decoding 키)
+// 버스: 공공데이터포털 인증키 (Decoding 키). 같은 키로 아래를 모두 활용신청하세요.
+//  - 서울특별시_정류소정보조회 서비스 (도착)   - 서울특별시_버스위치정보조회 / 노선정보조회 서비스 (지도)
+//  - 경기도_버스도착정보 / 정류소 / 버스위치정보 / 버스노선 조회 (경기·광역버스, 지도)
 const BUS_KEY = '';
 // 지하철: 서울 열린데이터광장 "서울시 지하철 실시간 도착정보" 인증키
 const SUBWAY_KEY = '';
@@ -48,6 +50,8 @@ function doGet(e) {
     if (p.action === 'todo') return json_(todoOp_(p));
     if (p.action === 'att') return json_(att_(p));
     if (p.action === 'parcel') return json_(parcelOp_(p));
+    if (p.action === 'busfind') return json_(busFind_(p));
+    if (p.action === 'route') return json_(route_(p));
     return json_(calendar_());
   } catch (err) {
     return json_({ ok: false, error: String(err) });
@@ -573,31 +577,206 @@ function testParcel() {
 /* ---------- 교통 ---------- */
 function transit_(p) {
   const out = { ok: true };
-  if (p.bus) out.bus = bus_(String(p.bus).replace(/\D/g, ''));
+  if (p.bus) out.bus = bus_(String(p.bus));
   if (p.subway) out.subway = subway_(String(p.subway).trim().replace(/역$/, ''));
   return out;
 }
 
-function bus_(arsId) {
+/* 정류장 도착: 서울 API + 경기 API를 합침.
+ * - 서울 정류장이면 같은 정류장(같은 ID)의 경기 버스(광역·직행좌석 등)를 덧붙임
+ * - 서울에 없는 번호면 경기 정류장으로 조회
+ * - 번호가 서울·경기에 겹치면 서울이 우선. 앞에 '경기'를 붙이면 경기 정류장만 (예: 경기 23285) */
+function bus_(raw) {
   if (!BUS_KEY) return { error: '버스 인증키(BUS_KEY)가 비어 있어요' };
-  const url = 'http://ws.bus.go.kr/api/rest/stationinfo/getStationByUid?serviceKey=' + encodeURIComponent(BUS_KEY) +
-    '&arsId=' + arsId + '&resultType=json';
+  const ggOnly = /경기|^g/i.test(raw);
+  const num = String(raw).replace(/\D/g, '');
+  let station = '', stId = '', items = [], err = '';
+  if (!ggOnly) {
+    try {
+      const list = seoulGet_('stationinfo/getStationByUid', { arsId: num });
+      if (list.length) { station = list[0].stNm; stId = String(list[0].stId); }
+      items = list.map(it => ({
+        src: +it.routeType === 8 ? 'g' : 's', // 서울 API에 나오는 경기 노선은 경기 API로 지도 조회 (노선 ID가 같음)
+        rid: String(it.busRouteId), seq: +it.staOrd || 0, type: +it.routeType || 0,
+        route: it.rtNm,
+        dir: it.adirection ? it.adirection + ' 방면' : (it.nxtStn || ''),
+        a1: tidy_(it.arrmsg1),
+        a2: tidy_(it.arrmsg2),
+        sec: seoulSec_(it.arrmsg1, it.traTime1)
+      }));
+    } catch (e) { err = String(e.message || e); }
+  }
+  try {
+    const g = ggStation_(num, stId, !ggOnly && items.length > 0);
+    if (g) {
+      if (!station) station = g.stationName;
+      const have = {};
+      items.forEach(it => { have[String(it.route)] = 1; });
+      arr_(ggGet_('busarrivalservice/v2/getBusArrivalListv2', { stationId: g.stationId }).busArrivalList).forEach(it => {
+        if (have[String(it.routeName)]) return;
+        items.push({
+          src: 'g', rid: String(it.routeId), seq: +it.staOrder || 0, gtype: +it.routeTypeCd || 0,
+          route: String(it.routeName),
+          dir: it.routeDestName ? it.routeDestName + ' 방면' : '',
+          a1: ggMsg_(it.predictTime1, it.locationNo1, it.flag),
+          a2: seatTxt_(it.routeTypeCd, it.remainSeatCnt1) + ggMsg_(it.predictTime2, it.locationNo2, ''),
+          sec: it.predictTime1 !== '' && it.predictTime1 != null ? (+it.predictTime1) * 60 : 99999
+        });
+      });
+    }
+  } catch (e) { if (!items.length) err = err || String(e.message || e); }
+  if (!items.length && err) return { error: err };
+  if (!items.length && !station) return { error: '정류장 정보를 찾지 못했어요 (번호 확인)' };
+  items.sort((a, b) => a.sec - b.sec);
+  return { station: station, items: items };
+}
+
+function seoulSec_(msg, tra) {
+  msg = String(msg || '');
+  if (/곧 도착/.test(msg)) return 30;
+  if (/운행종료|출발대기|정보 없음/.test(msg)) return 99999;
+  const m = msg.match(/(\d+)분/), s2 = msg.match(/(\d+)초/);
+  if (m || s2) return (m ? +m[1] * 60 : 0) + (s2 ? +s2[1] : 0);
+  return +tra || 99999;
+}
+
+// 좌석 수를 보여줄 경기 노선 유형 (직행좌석·좌석·광역급행·시외·공항 등)
+const SEAT_TYPES = { 11: 1, 12: 1, 14: 1, 16: 1, 21: 1, 22: 1, 41: 1, 42: 1, 51: 1, 52: 1 };
+function ggMsg_(min, loc, flag) {
+  if (min === '' || min == null) return flag === 'STOP' ? '운행종료' : '';
+  return (+min <= 1 ? '곧 도착' : min + '분 후') + (loc !== '' && loc != null ? ' (' + loc + '정거장 전)' : '');
+}
+// 첫 버스 남은 좌석 (좌석형 노선만) → 둘째 줄 앞에
+function seatTxt_(type, seat) {
+  return SEAT_TYPES[type] && seat !== '' && seat != null && +seat >= 0 ? '좌석 ' + seat + ' · ' : '';
+}
+
+// 정류장 번호(5자리) → 경기 정류소. 서울 정류장이면 같은 ID만 인정(번호 겹침 방지). 하루 캐시
+function ggStation_(num, stId, seoulFound) {
+  const cache = CacheService.getScriptCache(), ck = 'ggst_' + num;
+  let list = cache.get(ck);
+  if (list) list = JSON.parse(list);
+  else {
+    list = arr_(ggGet_('busstationservice/v2/getBusStationListv2', { keyword: num }).busStationList)
+      .filter(s => String(s.mobileNo).trim() === num)
+      .map(s => ({ stationId: String(s.stationId), stationName: s.stationName, region: s.regionName }));
+    cache.put(ck, JSON.stringify(list), 86400);
+  }
+  if (stId) return list.filter(s => s.stationId === stId)[0] || null;
+  if (seoulFound) return null;
+  return list.filter(s => s.region !== '서울')[0] || list[0] || null;
+}
+
+/* ---------- 버스 노선 검색 · 지도 ---------- */
+function busFind_(p) {
+  if (!BUS_KEY) return { ok: false, error: '버스 인증키(BUS_KEY)가 비어 있어요' };
+  const kw = String(p.q || '').trim().slice(0, 20);
+  if (!kw) return { ok: true, items: [] };
+  let items = [];
+  const errs = [];
+  try {
+    items = seoulGet_('busRouteInfo/getBusRouteList', { strSrch: kw }).slice(0, 20).map(r => ({
+      src: 's', rid: String(r.busRouteId), name: String(r.busRouteNm), type: +r.routeType || 0,
+      from: r.stStationNm, to: r.edStationNm, region: '서울'
+    }));
+  } catch (e) { errs.push('서울: ' + (e.message || e)); }
+  try {
+    const sNames = {};
+    items.forEach(r => { sNames[r.name] = 1; });
+    const gList = arr_(ggGet_('busrouteservice/v2/getBusRouteListv2', { keyword: kw }).busRouteList);
+    const gIds = {};
+    gList.forEach(r => { gIds[String(r.routeId)] = 1; });
+    items = items.filter(r => !(r.type === 8 && gIds[r.rid])); // 서울 목록의 경기 노선은 경기 쪽 한 줄로
+    items.forEach(r => { if (r.type === 8) { r.src = 'g'; r.region = '경기'; } });
+    gList.slice(0, 20).forEach(r => {
+      const name = String(r.routeName);
+      if (/^1/.test(String(r.routeId)) && sNames[name]) return; // 서울 등록 노선은 서울 쪽으로
+      items.push({ src: 'g', rid: String(r.routeId), name: name, gtype: +r.routeTypeCd || 0, typeName: r.routeTypeName,
+        from: r.startStationName, to: r.endStationName, region: r.regionName || '경기' });
+    });
+  } catch (e) { errs.push('경기: ' + (e.message || e)); }
+  const k = kw.toUpperCase();
+  const rank = r => (r.name.toUpperCase() === k ? 0 : r.name.toUpperCase().indexOf(k) === 0 ? 1 : 2) * 100 + r.name.length;
+  items.sort((a, b) => rank(a) - rank(b));
+  return { ok: items.length > 0 || !errs.length, items: items.slice(0, 30), error: errs.join(' / ') };
+}
+
+// 노선 정보(정류장·경로, 6시간 캐시) + 실시간 버스 위치. part=live면 위치만
+function route_(p) {
+  if (!BUS_KEY) return { ok: false, error: '버스 인증키(BUS_KEY)가 비어 있어요' };
+  const src = p.src === 'g' ? 'g' : 's', rid = String(p.rid || '').replace(/\D/g, '');
+  if (!rid) return { ok: false, error: '노선 ID 없음' };
+  const out = { ok: true, at: new Date().toISOString() };
+  if (p.part !== 'live') {
+    const cache = CacheService.getScriptCache(), ck = 'rt_' + src + rid;
+    const hit = cache.get(ck);
+    let st;
+    if (hit) st = JSON.parse(hit);
+    else {
+      if (src === 's') {
+        const stations = seoulGet_('busRouteInfo/getStaionByRoute', { busRouteId: rid }).map(s => ({
+          seq: +s.seq, id: String(s.station), ars: String(s.arsId || '').trim(), name: s.stationNm, x: r6_(s.gpsX), y: r6_(s.gpsY), dir: s.direction || '' }));
+        const line = seoulGet_('busRouteInfo/getRoutePath', { busRouteId: rid }).map(i => [r6_(i.gpsX), r6_(i.gpsY)]);
+        st = { stations: stations, line: thin_(line, 700) };
+      } else {
+        const stations = arr_(ggGet_('busrouteservice/v2/getBusRouteStationListv2', { routeId: rid }).busRouteStationList).map(s => ({
+          seq: +s.stationSeq, id: String(s.stationId), ars: String(s.mobileNo || '').trim(), name: s.stationName, x: r6_(s.x), y: r6_(s.y), turn: s.turnYn === 'Y' }));
+        const line = arr_(ggGet_('busrouteservice/v2/getBusRouteLineListv2', { routeId: rid }).busRouteLineList).map(l => [r6_(l.x), r6_(l.y)]);
+        st = { stations: stations, line: thin_(line, 700) };
+      }
+      const txt = JSON.stringify(st);
+      if (st.stations.length && txt.length < 95000) cache.put(ck, txt, 21600);
+    }
+    out.stations = st.stations; out.line = st.line;
+  }
+  if (src === 's') {
+    out.buses = seoulGet_('buspos/getBusPosByRtid', { busRouteId: rid }).map(b => ({
+      seq: +b.sectOrd, x: r6_(b.gpsX), y: r6_(b.gpsY), at: b.stopFlag === '1', plate: b.plainNo || '',
+      crowd: +b.congetion || 0, full: b.isFullFlag === '1', last: b.islastyn === '1' }));
+  } else {
+    out.buses = arr_(ggGet_('buslocationservice/v2/getBusLocationListv2', { routeId: rid }).busLocationList).map(b => ({
+      seq: +b.stationSeq, at: b.stateCd === 1, plate: b.plateNo || '', seat: b.remainSeatCnt != null && b.remainSeatCnt !== '' ? +b.remainSeatCnt : -1,
+      crowd: +b.crowded || 0 }));
+  }
+  return out;
+}
+
+function r6_(v) { return Math.round(parseFloat(v) * 1e6) / 1e6; }
+// 경로 점이 너무 많으면 고르게 줄이기 (기기 부담·캐시 크기)
+function thin_(pts, max) {
+  pts = pts.filter(p => p[0] && p[1]);
+  if (pts.length <= max) return pts;
+  const step = pts.length / max, out = [];
+  for (let i = 0; i < max; i++) out.push(pts[Math.floor(i * step)]);
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+function arr_(x) { return x == null || x === '' ? [] : Array.isArray(x) ? x : [x]; }
+
+function qs_(q) { return Object.keys(q).map(k => '&' + k + '=' + encodeURIComponent(q[k])).join(''); }
+function apiText_(url) {
   const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
-  const text = res.getContentText();
+  const code = res.getResponseCode(), text = res.getContentText();
+  if (code === 401 || code === 403) throw new Error('API 권한 없음 (' + code + ') — 공공데이터포털 활용신청 확인');
+  return text;
+}
+// 서울 버스 API → itemList 배열
+function seoulGet_(path, q) {
+  const text = apiText_('http://ws.bus.go.kr/api/rest/' + path + '?serviceKey=' + encodeURIComponent(BUS_KEY) + '&resultType=json' + qs_(q));
   let j;
-  try { j = JSON.parse(text); } catch (_) { return { error: '버스 API 오류: ' + text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) }; }
+  try { j = JSON.parse(text); } catch (_) { throw new Error('서울 버스 API 오류: ' + text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)); }
   const head = j.msgHeader || {};
-  const items = (j.msgBody && j.msgBody.itemList) || [];
-  if (!items.length && head.headerCd && head.headerCd !== '0') return { error: head.headerMsg || '정류장 정보를 찾지 못했어요' };
-  return {
-    station: items.length ? items[0].stNm : '',
-    items: items.map(it => ({
-      route: it.rtNm,
-      dir: it.adirection ? it.adirection + ' 방면' : (it.nxtStn || ''),
-      a1: tidy_(it.arrmsg1),
-      a2: tidy_(it.arrmsg2)
-    }))
-  };
+  if (head.headerCd && head.headerCd !== '0' && head.headerCd !== '4') throw new Error(head.headerMsg || '서울 버스 API 오류');
+  return arr_(j.msgBody && j.msgBody.itemList);
+}
+// 경기 버스 API(v2) → msgBody
+function ggGet_(path, q) {
+  const text = apiText_('https://apis.data.go.kr/6410000/' + path + '?serviceKey=' + encodeURIComponent(BUS_KEY) + '&format=json' + qs_(q));
+  let j;
+  try { j = JSON.parse(text); } catch (_) { throw new Error('경기 버스 API 오류: ' + text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)); }
+  const r = j.response || {}, h = r.msgHeader || {};
+  if (h.resultCode != null && +h.resultCode !== 0 && +h.resultCode !== 4) throw new Error(h.resultMessage || '경기 버스 API 오류');
+  return r.msgBody || {};
 }
 
 function subway_(station) {
