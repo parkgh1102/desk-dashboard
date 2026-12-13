@@ -32,6 +32,7 @@ const DEFAULT_SETTINGS = [
   ['중복 기록 무시(분)', 2, '같은 사람이 이 시간 안에 다시 찍으면 무시'],
   ['요약 메일 받을 주소', '', '매달 1일 아침 지난달 근태 요약을 보낼 주소. 비우면 이 스크립트 주인 메일, 여러 명은 쉼표로, "끔"이면 안 보냄'],
   ['관리자 PIN', '', '단말기 ⚙(설정·관리자 화면)를 열 때 묻는 숫자 4자리. 비우면 누구나 열 수 있어요'],
+  ['관리자 이름', '', '얼굴 인증으로 ⚙(관리자 화면)를 열 수 있는 직원 이름 — 쉼표로 여러 명 (얼굴 등록이 되어 있어야 함)'],
   ['퇴근 깜빡 알림(분)', 60, '퇴근 시각(근무표 또는 정규 퇴근)에서 이만큼 지나도 출근 상태면 요약 메일 주소로 알림. 0이면 끔']
 ];
 
@@ -102,6 +103,7 @@ function settings_() {
     dup: num('중복 기록 무시(분)', 2),
     mailTo: String(s['요약 메일 받을 주소'] || '').trim(),
     adminPin: pin_(s['관리자 PIN']),
+    adminNames: String(s['관리자 이름'] || '').split(/[,，\s]+/).map(x => x.trim()).filter(Boolean),
     forgotMin: num('퇴근 깜빡 알림(분)', 60)
   };
 }
@@ -364,7 +366,7 @@ function init_(p) {
   const out = {
     ok: true,
     company: st.company,
-    workStart: st.start, workEnd: st.end, adminLock: !!st.adminPin,
+    workStart: st.start, workEnd: st.end, adminLock: !!st.adminPin || st.adminNames.length > 0, adminNames: st.adminNames,
     dayKind: kind,
     now: now.toISOString(),
     notices: notices_(now),
@@ -1184,7 +1186,12 @@ function reserveTick() { applyDue_(true); try { forgotOutCheck_(); } catch (e) {
 function adminAuth_(p) {
   try { addMissingSettings_(sheet_('설정')); } catch (_) {}
   const st = settings_();
-  if (!st.adminPin) return null; // 관리자 PIN을 안 정했으면 열림
+  if (!st.adminPin && !st.adminNames.length) return null; // 관리자 PIN·이름을 안 정했으면 열림
+  // 얼굴: 단말기가 얼굴로 누군지 확인하고 보냄 (KEY를 가진 단말기만) — '관리자 이름'에 있는 사람만
+  if (String(p.aface || '') === '1') {
+    return st.adminNames.indexOf(String(p.aname || '').trim()) >= 0 ? null : { ok: false, error: '관리자로 등록되지 않은 사람이에요' };
+  }
+  if (!st.adminPin) return { ok: false, error: '관리자 PIN이 없어요 · 얼굴 인증으로 열어 주세요' };
   const cache = CacheService.getScriptCache(), fails = +(cache.get('fail_admin') || 0);
   if (fails >= 5) return { ok: false, error: '관리자 PIN을 5번 틀려서 5분간 잠겼어요' };
   if (pin_(p.apin) !== st.adminPin) { cache.put('fail_admin', String(fails + 1), 300); return { ok: false, error: '관리자 PIN이 맞지 않아요', left: 4 - fails }; }
@@ -1236,7 +1243,7 @@ function adminData_(p) {
   const now = new Date(), st = settings_(), all = recent_(5000), today = day_(now);
   const staff = staff_();
   return {
-    ok: true, hasPin: !!st.adminPin, today: today,
+    ok: true, hasPin: !!st.adminPin || st.adminNames.length > 0, today: today,
     staff: staff.map(s => {
       const mine = all.filter(r => r.name === s.name && day_(r.t) === today);
       return { name: s.name, state: stateOf_(mine), recs: mine.map(r => ({ type: r.type, time: clock_(r.t), note: r.note, src: r.src })) };

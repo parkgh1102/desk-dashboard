@@ -561,7 +561,7 @@ function load(){
     if (!j.ok) throw new Error(j.error || '오류');
     staff = j.staff || []; recent = j.recent || []; company = j.company || ''; nightLoaded = true;
     if (j.workStart) workStart = j.workStart; if (j.workEnd) workEnd = j.workEnd;
-    adminLock = !!j.adminLock;
+    adminLock = !!j.adminLock; adminNames = j.adminNames || [];
     var nb = $('#notice'), ns = j.notices || [];
     nb.innerHTML = ns.map(function(t){ return '<div>📢 ' + esc(t) + '</div>'; }).join('');
     show(nb, ns.length > 0);
@@ -595,7 +595,7 @@ $('#who').addEventListener('click', function(ev){
 function byName(n){ return staff.filter(function(s){ return s.name === n; })[0] || (n ? { name:n, state:'none' } : null); }
 
 /* ---------- 이름 고르기 ---------- */
-var mode = 'punch', pmode = 'in', workStart = 540, workEnd = 1080, adminLock = false, adminPinV = '';
+var mode = 'punch', pmode = 'in', workStart = 540, workEnd = 1080, adminLock = false, adminCred = {}, adminNames = [];
 var GUIDE = { in:'이름을 누르면 출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>', out:'이름을 누르면 출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>', early:'이름을 누르면 <b>조퇴</b>로 기록해요' };
 // 기본 탭: 근무 시간 절반 전엔 출근, 그 뒤엔 퇴근
 // 기본 탭: 아직 출근 안 한 사람이 있으면 출근, 출근할 사람이 모두 근무 중이면 퇴근 (이름을 누르면 그 사람 상태대로 다시 바뀜)
@@ -694,7 +694,7 @@ function askAuth(s, t){
   hint(taskLabel(s, t) + ' · PIN 4자리를 입력하세요');
   $('#pad').className = '';
   // 얼굴 등록·삭제는 PIN으로만
-  show($('#authSeg'), !!cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel' && t.kind !== 'admin');
+  show($('#authSeg'), !!cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel' && (t.kind !== 'admin' || adminNames.length > 0));
   $('#pin').className = 'modal open';
   bumpPin();
 }
@@ -733,6 +733,14 @@ function pinLocal(name, p){
 $('#pin').addEventListener('click', function(ev){ if (ev.target.id === 'pin') closePin(); });
 $('#pinFace').onclick = function(){
   var s = who, t = task;
+  if (t.kind === 'admin') { // 관리자: 얼굴로 누군지 찾고, 시트 '관리자 이름'에 있는 사람만
+    closePin();
+    faceIdentify(function(name){
+      if (adminNames.indexOf(name) < 0) return showFail(name + '님은 관리자로 등록되어 있지 않아요');
+      runTask(s, t, { face:'1', aname:name }, false);
+    });
+    return;
+  }
   if (!hasFace(s.name)) { hint('얼굴이 아직 등록되지 않았어요 · 내 근무 기록 보기 → 얼굴 등록', true); return; }
   closePin();
   faceVerify(s.name, function(){ runTask(s, t, { face:'1' }, true); });
@@ -758,7 +766,7 @@ function runTask(s, t, cred, fast){
   else if (t.kind === 'unreserve') p = api(Object.assign({ action:'unreserve', id:t.id }, base));
   else if (t.kind === 'faceSet') p = apiPost(Object.assign({ action:'faceSet', d:t.d }, base));
   else if (t.kind === 'faceDel') p = api(Object.assign({ action:'faceDel' }, base));
-  else if (t.kind === 'admin') p = api({ action:'adminData', apin:cred.pin || '' });
+  else if (t.kind === 'admin') p = api(cred.pin ? { action:'adminData', apin:cred.pin } : { action:'adminData', aface:'1', aname:cred.aname || '' });
   p.then(function(j){
     loading(false);
     if (!j.ok) {
@@ -769,7 +777,7 @@ function runTask(s, t, cred, fast){
     }
     if (viaPin) closePin();
     if (t.kind === 'auth') meCred = cred.pin ? { pin:cred.pin } : { face:'1' };
-    if (t.kind === 'admin') adminPinV = cred.pin || '';
+    if (t.kind === 'admin') adminCred = cred.pin ? { apin:cred.pin } : { aface:'1', aname:cred.aname || '' };
     afterTask(s, t, j);
   }).catch(function(){
     loading(false);
@@ -1289,7 +1297,7 @@ function beep(freq, len){
 /* ---------- 설정: ⚙를 누르면 바로 ---------- */
 // ⚙: 관리자 PIN이 정해져 있으면 PIN 확인 후 관리자 화면, 아니면 바로 (처음 설정 전에도 바로)
 $('#gear').onclick = function(){
-  if (!cfg.scriptUrl || !cfg.key || !adminLock) { adminPinV = ''; openSettings(); return; }
+  if (!cfg.scriptUrl || !cfg.key || !adminLock) { adminCred = {}; openSettings(); return; }
   askAuth({ name:'관리자' }, { kind:'admin' });
 };
 var form = $('#setForm');
@@ -1337,7 +1345,7 @@ $('#adClose').onclick = closeAdmin;
 $('#adSet').onclick = function(){ closeAdmin(); openSettings(); };
 $('#toAdmin').onclick = function(){
   loading(true, '관리자 화면 여는 중…');
-  api({ action:'adminData', apin:adminPinV }).then(function(j){ loading(false); if (!j.ok) return showFail(j.error || '열 수 없어요'); openAdmin(j); })
+  api(Object.assign({ action:'adminData' }, adminCred)).then(function(j){ loading(false); if (!j.ok) return showFail(j.error || '열 수 없어요'); openAdmin(j); })
     .catch(function(){ loading(false); showFail('네트워크 오류'); });
 };
 var TYPE_ICON = { '출근':'☀️', '퇴근':'🌙', '휴가':'🌴' };
@@ -1372,7 +1380,7 @@ $('#adBody').addEventListener('click', function(ev){
   var b = ev.target.closest('[data-ad]'); if (!b || b.disabled) return;
   var op = b.getAttribute('data-ad'), name = b.getAttribute('data-n') || '', tk = b.getAttribute('data-t');
   if (op === 'undo' && !b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = '한 번 더 누르면 취소'; setTimeout(function(){ if (b.isConnected) { b.classList.remove('arm'); b.textContent = '↩ 마지막 취소'; } }, 3000); return; }
-  var q = { action:'adminOp', apin:adminPinV, op:op, name:name };
+  var q = Object.assign({ action:'adminOp', op:op, name:name }, adminCred);
   if (tk) { var inp = $('#adBody').querySelector('[data-tm="' + tk + '"]'); if (inp && inp.value) q.time = inp.value; }
   if (op === 'fixout') { q.date = b.getAttribute('data-d'); if (!q.time) return; }
   b.disabled = true; b.textContent = op === 'mail' ? '보내는 중…' : '처리 중…';
