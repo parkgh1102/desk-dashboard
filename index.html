@@ -712,21 +712,16 @@ body.portrait #clock{flex:none}
     </div>
     <div class="row">
       <label class="chk"><input type="checkbox" name="nightClock"> 야간엔 큰 시계만 (끄면 어둡게만)</label>
-      <label class="chk"><input type="checkbox" name="nightOffWork"> 회사 모드: 퇴근 후·주말에도 야간 화면</label>
+      <input type="checkbox" name="nightOffWork" class="hide">
     </div>
 
     <h3>추가 기능</h3>
-    <div class="row">
-      <label>출퇴근 시스템 내 이름 (비우면 근태 현황 숨김)<input type="text" name="attName" placeholder="예: 홍길동"></label>
-    </div>
+    <div class="hide"><input type="text" name="attName"></div>
     <div class="row">
       <label class="chk"><input type="checkbox" name="fxOn"> 환율 표시</label>
       <label>통화 (쉼표로)<input type="text" name="fxList" placeholder="USD, JPY, EUR"></label>
     </div>
-    <div class="row">
-      <label>주유소 지역 (비우면 숨김)<input type="text" name="oilArea" placeholder="예: 서울 강남구, 경기 수원시"></label>
-      <label>유종<select name="oilProd"><option value="B027">휘발유</option><option value="D047">경유</option><option value="B034">고급휘발유</option><option value="K015">LPG</option></select></label>
-    </div>
+    <div class="hide"><input type="text" name="oilArea"><select name="oilProd"><option value="B027">휘발유</option></select></div>
     <div class="row">
       
     </div>
@@ -816,6 +811,10 @@ if (!saved.modes && saved.lat != null) { // 이전 버전 설정 옮기기
 }
 delete cfg.place; delete cfg.lat; delete cfg.lon;
 cfg.mode = 'work'; cfg.autoMode = false; // 사무실 전용 (집 모드 없앰)
+cfg.nightOffWork = false; // 퇴근 후·주말 야간 화면 없앰
+cfg.oilArea = ''; // 주유소 카드 없앰
+// 내 근태: 설정에서 이름을 넣지 않고, 출퇴근 단말기에서 대시보드를 연 사람으로
+cfg.attName = (function(){ try { return sessionStorage.getItem('kioskReturn') && sessionStorage.getItem('kioskWho') || ''; } catch (e) { return ''; } })();
 function M(){ return cfg.modes.work; }
 function saveCfg(){ store.set('dash.cfg', cfg); }
 
