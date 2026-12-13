@@ -244,15 +244,14 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 .modal .acts .btn{min-width:6rem}
 .modal p{font-size:.8rem;color:var(--dim);line-height:1.55;margin-bottom:.6rem}
 
-@media (orientation:portrait){
-  #app{display:flex;flex-direction:column;overflow-y:auto;scrollbar-width:none}
-  #app::-webkit-scrollbar{display:none}
-  #app>.col:first-child{flex:none;overflow:visible}
-  #app>.col:last-child{flex:1 0 auto}
-  #agenda{flex:1.3 0 13rem}
-  #todo{flex:1 0 15rem}
-  #clock{flex:none}
-}
+/* 세로 화면: JS가 body.portrait를 붙임 (키보드가 올라와 높이가 줄어도 바뀌지 않게) */
+body.portrait #app{display:flex;flex-direction:column;overflow-y:auto;scrollbar-width:none}
+body.portrait #app::-webkit-scrollbar{display:none}
+body.portrait #app>.col:first-child{flex:none;overflow:visible}
+body.portrait #app>.col:last-child{flex:1 0 auto}
+body.portrait #agenda{flex:1.3 0 13rem}
+body.portrait #todo{flex:1 0 15rem}
+body.portrait #clock{flex:none}
 </style>
 </head>
 <body>
@@ -442,6 +441,22 @@ var esc = function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, fun
 var show = function(el, on){ el.classList.toggle('hide', !on); };
 function hm(d){ return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
 function toMin(s){ var p = String(s || '0:0').split(':'); return (+p[0]) * 60 + (+p[1] || 0); }
+/* ---------- 화면 방향 · 글자 크기 ----------
+   입력 중(키보드 표시)에는 창 높이가 줄어도 레이아웃과 글자 크기를 그대로 둡니다. */
+function typing(){ var a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox'; }
+function applyViewport(){
+  if (typing()) return;
+  var w = window.innerWidth, h = window.innerHeight;
+  document.body.classList.toggle('portrait', w < h);
+  document.documentElement.style.fontSize = 'calc(9.5px + ' + (Math.min(w, h) * 0.0145).toFixed(2) + 'px)';
+}
+applyViewport();
+window.addEventListener('resize', applyViewport);
+document.addEventListener('focusout', function(){ setTimeout(applyViewport, 400); });
+document.addEventListener('focusin', function(ev){
+  var t = ev.target;
+  if (typing()) setTimeout(function(){ try { t.scrollIntoView({ block:'center' }); } catch(e) {} }, 400);
+});
 function inHours(h, a, b){ a = +a; b = +b; if (a === b) return true; return a < b ? (h >= a && h < b) : (h >= a || h < b); }
 
 /* ---------- 저장소 ---------- */
@@ -861,7 +876,10 @@ function renderAgenda(){
       else if (mins <= 10) { cls += ' soon'; tag = mins + '분 후'; }
       else if (mins < 60) { tag = mins + '분 후'; }
     }
-    var tm = e.allDay ? '종일' : hm(e.s) + '<br><span style="color:var(--dim)">' + hm(e.e) + '</span>';
+    var md = function(d){ return (d.getMonth() + 1) + '/' + d.getDate(); };
+    var multi = !e.allDay && e.s.toDateString() !== new Date(e.e.getTime() - 1).toDateString(); // 여러 날에 걸친 일정
+    var tm = e.allDay ? '종일' : multi ? md(e.s) + '~<br><span style="color:var(--dim)">' + md(e.e) + '</span>'
+      : hm(e.s) + '<br><span style="color:var(--dim)">' + hm(e.e) + '</span>';
     return '<div class="' + cls + '"><div class="bar"' + (e.color ? ' style="background:' + esc(e.color) + '"' : '') + '></div>' +
       '<div class="tm">' + tm + '</div><div class="body"><div class="tt">' + esc(e.title || '(제목 없음)') + '</div>' +
       (e.location ? '<div class="loc">📍 ' + esc(e.location) + '</div>' : '') + '</div>' +
