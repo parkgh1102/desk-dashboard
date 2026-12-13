@@ -123,6 +123,13 @@ public class MainActivity extends Activity {
 
     /** PC에서 'adb shell am start -n com.desk.kiosk/.MainActivity -d <주소>' 로 설정 링크를 한 번 열기 (저장은 안 함) */
     boolean openFromIntent(Intent i) {
+        // 점검용: adb shell am start -n com.desk.kiosk/.MainActivity --es say "안녕하세요"
+        if (i != null && i.hasExtra("say")) {
+            final String t = i.getStringExtra("say");
+            android.util.Log.i("Kiosk", "say test, tts " + ttsState);
+            if (ttsReady && t != null) tts.speak(t, TextToSpeech.QUEUE_FLUSH, null, "test");
+            i.removeExtra("say");
+        }
         if (i == null || i.getData() == null) return false;
         String u = i.getDataString();
         if (u == null || !u.startsWith("https://parkgh1102.github.io/")) return false;
@@ -142,22 +149,26 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         hideBars();
-        if (!ttsReady) initTts(); // 음성 엔진을 새로 설치하고 돌아온 경우
+        // 음성 엔진을 새로 설치하고 돌아온 경우 (준비 중일 땐 건드리지 않음 — 중간에 끊으면 실패로 끝남)
+        if (!"ok".equals(ttsState) && !"init".equals(ttsState) && System.currentTimeMillis() - ttsAt > 10000) initTts();
     }
 
     /* ---------- 음성 (TTS) ---------- */
     String ttsState = "init"; // init | ok | no-engine | no-korean
+    long ttsAt = 0;
     void initTts() {
         if (tts != null) { try { tts.shutdown(); } catch (Exception e) {} }
-        ttsState = "init";
-        tts = new TextToSpeech(this, st -> {
+        ttsState = "init"; ttsAt = System.currentTimeMillis();
+        final TextToSpeech[] me = new TextToSpeech[1];
+        me[0] = tts = new TextToSpeech(this, st -> {
+            if (me[0] != tts) return; // 예전 것의 응답은 무시
             if (st != TextToSpeech.SUCCESS) { ttsState = "no-engine"; ttsReady = false; android.util.Log.i("Kiosk", "tts init fail " + st); return; }
             int r = tts.setLanguage(Locale.KOREAN);
             if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) { ttsState = "no-korean"; ttsReady = true; }
             else { ttsState = "ok"; ttsReady = true; }
             android.util.Log.i("Kiosk", "tts " + ttsState + " engine=" + tts.getDefaultEngine() + " lang=" + r);
         });
-        ui.postDelayed(() -> { if ("init".equals(ttsState)) ttsState = "no-engine"; }, 8000);
+        ui.postDelayed(() -> { if ("init".equals(ttsState)) ttsState = "no-engine"; }, 15000);
     }
 
     @Override
