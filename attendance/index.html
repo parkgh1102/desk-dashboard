@@ -720,7 +720,7 @@ function showFail(msg){
   $('#rIcon').textContent = '⚠️'; $('#rTitle').textContent = '처리하지 못했어요'; $('#rTime').textContent = '';
   $('#rMsg').textContent = msg; show($('#rBtns'), false); $('#rCount').textContent = '';
   beep(220, .3);
-  startResultTimer(6);
+  resHome = false; startResultTimer(6);
 }
 function afterTask(s, t, j){
   if (t.kind === 'auth') { openMe(j); return; }
@@ -750,7 +750,7 @@ function showResult(j, op, inMe){
   var choose = inn; // 출근이면 언제나 홈 / 대시보드 고르기
   show($('#rBtns'), choose);
   beep(inn ? 880 : 660, .15); setTimeout(function(){ beep(inn ? 1320 : 990, .15); }, 160);
-  startResultTimer(choose ? 10 : 5);
+  resHome = true; startResultTimer(choose ? 10 : 1); // 완료는 1초 뒤 홈으로 (출근은 홈/대시보드 고를 시간)
 }
 function fillResult(j, op){
   if (!$('#result').classList.contains('open') || $('#result').classList.contains('fail')) return;
@@ -777,7 +777,7 @@ function showResultSimple(icon, title, time, msg){
   $('#rIcon').textContent = icon; $('#rTitle').textContent = title; $('#rTime').textContent = time || '';
   $('#rMsg').innerHTML = msg; show($('#rBtns'), false);
   beep(880, .15);
-  startResultTimer(5);
+  resHome = true; startResultTimer(1);
 }
 function startResultTimer(sec){
   resLeft = sec; clearInterval(resT);
@@ -788,9 +788,10 @@ function startResultTimer(sec){
     if (resLeft <= 0) closeResult(true);
   }, 1000);
 }
+var resHome = true;
 function closeResult(toHome){
   clearInterval(resT); $('#result').className = 'modal';
-  if (toHome && view === 'names') go('home');
+  if (toHome && resHome && view !== 'home') goHome();
 }
 $('#result').addEventListener('click', function(ev){ if (!ev.target.closest('#rBtns')) closeResult(true); });
 $('#rHome').onclick = function(){ closeResult(false); goHome(); };
