@@ -147,7 +147,8 @@ input,select{font:inherit;color:var(--text)}
 #pad button:active{background:var(--blue2)}
 #pad button.fn{font-size:1.2rem;color:var(--muted);background:transparent;box-shadow:none}
 #pad.busy{opacity:.4;pointer-events:none}
-#pinFace{margin-top:1rem;width:100%;background:var(--blue2);color:var(--blue);border-radius:1.1rem;padding:1rem;font-size:1.3rem;font-weight:800}
+#authSeg{margin-top:.9rem;grid-template-columns:1fr 1fr}
+#authSeg button{font-size:1.2rem;padding:.85rem 0}
 #result .sheet{padding:2.2rem 1.4rem}
 #rIcon{font-size:4rem}
 #rTitle{font-size:2.3rem;font-weight:800;margin:.3rem 0}
@@ -273,10 +274,10 @@ input,select{font:inherit;color:var(--text)}
 <div class="modal" id="pin">
   <div class="sheet">
     <div id="pinTitle"></div>
+    <div class="seg" id="authSeg"><button type="button" class="on">🔢 비밀번호</button><button type="button" id="pinFace">😀 얼굴 인증</button></div>
     <div id="pinHint"></div>
     <div id="dots"><span></span><span></span><span></span><span></span></div>
     <div id="pad"></div>
-    <button type="button" id="pinFace" class="hide">😀 얼굴로 인증</button>
   </div>
 </div>
 
@@ -527,7 +528,7 @@ function askAuth(s, t){
   hint(taskLabel(s, t) + ' · PIN 4자리를 입력하세요');
   $('#pad').className = '';
   // 얼굴 등록·삭제는 PIN으로만
-  show($('#pinFace'), t.kind !== 'faceSet' && t.kind !== 'faceDel' && hasFace(s.name));
+  show($('#authSeg'), !!cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel');
   $('#pin').className = 'modal open';
   bumpPin();
 }
@@ -547,6 +548,7 @@ $('#pad').addEventListener('click', function(ev){
 $('#pin').addEventListener('click', function(ev){ if (ev.target.id === 'pin') closePin(); });
 $('#pinFace').onclick = function(){
   var s = who, t = task;
+  if (!hasFace(s.name)) { hint('얼굴이 아직 등록되지 않았어요 · 내 근무 기록 보기 → 얼굴 등록', true); return; }
   closePin();
   faceVerify(s.name, function(){ runTask(s, t, { face:'1' }); });
 };
