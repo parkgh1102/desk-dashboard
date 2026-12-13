@@ -455,8 +455,10 @@ function stGet_(path, q) {
 }
 
 // 송장 하나 조회. code가 없으면 추천 택배사를 차례로 시도
-function track_(inv, code) {
-  const tries = code ? [{ Code: code }] : ((stGet_('recommend', { t_invoice: inv }).Recommend) || []).slice(0, 4);
+function track_(inv, code, company) {
+  // 시트 C열에 택배사 이름을 적어 두면 그 택배사로만 조회
+  if (!code && company) { const c = companyCode_(company); if (c) code = c; }
+  const tries = code ? [{ Code: code, Name: company || '' }] : ((stGet_('recommend', { t_invoice: inv }).Recommend) || []).slice(0, 4);
   let lastErr = '택배사를 찾지 못했어요';
   for (let i = 0; i < tries.length; i++) {
     const j = stGet_('trackingInfo', { t_code: tries[i].Code, t_invoice: inv });
@@ -469,7 +471,7 @@ function track_(inv, code) {
   return { status: false, msg: lastErr };
 }
 
-function companyName_(code) {
+function companies_() {
   const cache = CacheService.getScriptCache();
   let list = cache.get('st_companies');
   if (!list) {
@@ -477,7 +479,17 @@ function companyName_(code) {
     list = JSON.stringify((j.Company || []).map(c => [c.Code, c.Name]));
     cache.put('st_companies', list, 21600);
   }
-  const hit = JSON.parse(list).filter(c => c[0] === code)[0];
+  return JSON.parse(list);
+}
+function companyCode_(name) {
+  const n = String(name).replace(/\s|택배$/g, '');
+  const list = companies_();
+  const hit = list.filter(c => c[1] === name)[0] || list.filter(c => c[1].replace(/\s|택배$/g, '') === n)[0] || list.filter(c => n && c[1].indexOf(n) === 0)[0];
+  return hit ? hit[0] : '';
+}
+
+function companyName_(code) {
+  const hit = companies_().filter(c => c[0] === code)[0];
   return hit ? hit[1] : '';
 }
 
@@ -529,10 +541,12 @@ function parcels_(sh) {
       return;
     }
     cache.put(nk, String(cnt + 1), 86400);
-    const j = track_(inv, String(r[5] || '').trim());
+    const j = track_(inv, String(r[5] || '').trim(), String(r[2] || '').trim());
     const row = i + 2;
     if (j.status === false) {
-      it = { inv: inv, memo: memo, company: String(r[2] || ''), status: '', error: j.msg || '조회 실패', level: 0 };
+      let msg = j.msg || '조회 실패';
+      if (/유효하지 않은/.test(msg)) msg = '아직 조회 안 됨 (택배사 접수 전이거나 번호·택배사 확인)';
+      it = { inv: inv, memo: memo, company: String(r[2] || ''), status: '', error: msg, level: 0 };
       sh.getRange(row, 4).setValue('⚠ ' + it.error);
     } else {
       const last = j.lastDetail || (j.trackingDetails || []).slice(-1)[0] || {};
