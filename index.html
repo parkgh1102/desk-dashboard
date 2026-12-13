@@ -922,6 +922,13 @@ cfg.mode = 'work'; cfg.autoMode = false; // 사무실 전용 (집 모드 없앰)
 cfg.nightOffWork = false; // 퇴근 후·주말 야간 화면 없앰
 cfg.oilArea = ''; // 주유소 카드 없앰
 // 내 근태: 설정에서 이름을 넣지 않고, 출퇴근 단말기에서 대시보드를 연 사람으로
+// 출퇴근 단말기에서 연 대시보드인지: 처음 ?kiosk=1로 열리면 이 탭에 기억 (새로고침해서 주소가 바뀌어도 유지)
+var KIOSK = (function(){
+  try {
+    if (/[?&]kiosk=1/.test(location.search)) sessionStorage.setItem('kioskOn', '1');
+    return !!sessionStorage.getItem('kioskReturn') && sessionStorage.getItem('kioskOn') === '1';
+  } catch (e) { return false; }
+})();
 cfg.attName = (function(){ try { return sessionStorage.getItem('kioskReturn') && sessionStorage.getItem('kioskWho') || ''; } catch (e) { return ''; } })();
 function M(){ return cfg.modes.work; }
 function saveCfg(){ store.set('dash.cfg', cfg); }
@@ -2178,7 +2185,7 @@ $('#omBtns').addEventListener('click', function(ev){
   if (op === 'undo' && !b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = '한 번 더 누르면 취소'; setTimeout(function(){ b.classList.remove('arm'); b.textContent = '↩ 마지막 기록 취소'; }, 3000); return; }
   // 출퇴근 단말기에서 연 대시보드: 단말기 화면으로 가서 얼굴 또는 PIN 인증 → 처리 → 홈
   var back = ''; try { back = sessionStorage.getItem('kioskReturn') || ''; } catch (e) {}
-  if (back && /[?&]kiosk=1/.test(location.search)) { location.href = back + '?act=' + op + '&who=' + encodeURIComponent(ofSel); return; }
+  if (back && KIOSK) { location.href = back + '?act=' + op + '&who=' + encodeURIComponent(ofSel); return; }
   // 그 밖(PC 등): 여기서 PIN
   omPinAsk(op);
 });
@@ -2716,7 +2723,7 @@ function renderOil(){
 (function(){
   var back = null;
   try { back = sessionStorage.getItem('kioskReturn'); } catch (e) {}
-  if (!back || !/[?&]kiosk=1/.test(location.search)) return;
+  if (!back || !KIOSK) return;
   var b = document.createElement('button');
   b.type = 'button'; b.id = 'kioskHome';
   var who = ''; try { who = sessionStorage.getItem('kioskWho') || ''; } catch (e) {}
@@ -2885,7 +2892,7 @@ form.addEventListener('submit', function(ev){
   if (oilChanged) { oil = null; } loadOil();
 });
 /* ⟳ = 페이지 전체 새로고침 (새 버전 코드도 함께 받음). 주소에 매번 다른 값을 붙여 캐시를 피함 */
-function hardReload(){ location.replace(location.pathname + '?r=' + Date.now()); }
+function hardReload(){ location.replace(location.pathname + '?r=' + Date.now() + (KIOSK ? '&kiosk=1' : '')); }
 $('#refreshBtn').onclick = hardReload;
 
 /* 새 버전 자동 감지: 30분마다 사이트의 index.html을 확인해 바뀌었으면 스스로 새로고침 */
