@@ -52,7 +52,7 @@ function doGet(e) {
     if (p.action === 'parcel') return json_(parcelOp_(p));
     if (p.action === 'busfind') return json_(busFind_(p));
     if (p.action === 'status') return json_(status_(p));
-    if (p.action === 'office') return json_(office_());
+    if (p.action === 'office') return json_(p.op ? officeOp_(p) : office_());
     if (p.action === 'month') return json_(month_(p));
     if (p.action === 'route') return json_(route_(p));
     return json_(calendar_());
@@ -162,9 +162,25 @@ function office_() {
   let j;
   try { j = JSON.parse(res.getContentText()); } catch (_) { return { ok: false, error: '출퇴근 시스템 응답 오류' }; }
   if (!j.ok) return { ok: false, error: j.error || '출퇴근 시스템 오류' };
-  const out = { ok: true, company: j.company || '', staff: (j.staff || []).map(s => ({ name: s.name, state: s.state, since: s.since, firstIn: s.firstIn })) };
+  const out = { ok: true, company: j.company || '', staff: (j.staff || []).map(s => ({ name: s.name, state: s.detail || s.state, since: s.since, firstIn: s.firstIn })) };
   cache.put('office', JSON.stringify(out), 60);
   return out;
+}
+
+// 사무실 카드에서 출근·퇴근·외근·휴가·취소 대신 처리 (출퇴근 시스템 action=admin)
+function officeOp_(p) {
+  if (!ATT_URL || !ATT_KEY) return { ok: false, error: 'not-configured' };
+  if (['in', 'out', 'field', 'vac', 'undo'].indexOf(p.op) < 0) return { ok: false, error: '알 수 없는 동작' };
+  const url = ATT_URL + '?key=' + encodeURIComponent(ATT_KEY) + '&action=admin&op=' + p.op + '&name=' + encodeURIComponent(String(p.name || ''));
+  let r;
+  try { r = JSON.parse(UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true }).getContentText()); }
+  catch (_) { return { ok: false, error: '출퇴근 시스템 응답 오류 (출퇴근 스크립트 재배포 필요할 수 있어요)' }; }
+  CacheService.getScriptCache().remove('office');
+  CacheService.getScriptCache().remove('att_' + Utilities.base64EncodeWebSafe(Utilities.newBlob(String(p.name || '').trim()).getBytes()));
+  const o = office_();
+  o.result = r;
+  if (!r.ok) { o.ok = false; o.error = r.error || '처리 실패'; }
+  return o;
 }
 
 /* ---------- 시트 탭 (메시지 시트 안에 자동 생성) ---------- */

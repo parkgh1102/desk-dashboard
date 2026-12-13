@@ -3,7 +3,8 @@
  *
  * 탭 구성 (setup 실행 시 자동 생성)
  *  - 직원 : 이름 | PIN(4자리) | 시급(원) | 사용(체크)
- *  - 기록 : 시각 | 이름 | 구분(출근/퇴근) | 단말기 | 비고   ← 관리자가 직접 고쳐도 됩니다
+ *  - 기록 : 시각 | 이름 | 구분(출근/퇴근/휴가) | 단말기 | 비고   ← 관리자가 직접 고쳐도 됩니다
+ *          (비고가 '외근'인 출근은 외근으로 표시, 구분 '휴가'는 그날 휴가)
  *  - 설정 : 정규 출퇴근 시각, 점심, 가산율 등
  *  - 휴일 : 날짜 | 이름  (일요일은 자동, 공휴일은 setup 때 구글 캘린더에서 가져옴)
  *    토요일은 '토요일 정규 퇴근'(기본 14:00) 이후가 연장근무
@@ -35,6 +36,7 @@ function doGet(e) {
   try {
     if (p.action === 'punch') return json_(punch_(p));
     if (p.action === 'me') return json_(me_(p));
+    if (p.action === 'admin') return json_(admin_(p));
     return json_(init_());
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
@@ -98,9 +100,19 @@ function recent_(limit) {
   const n = sh.getLastRow();
   if (n < 2) return [];
   const from = Math.max(2, n - limit + 1);
-  return sh.getRange(from, 1, n - from + 1, 3).getValues()
-    .filter(r => r[0] instanceof Date && String(r[1]).trim())
-    .map(r => ({ t: r[0], name: String(r[1]).trim(), type: String(r[2]).trim() }));
+  return sh.getRange(from, 1, n - from + 1, 5).getValues()
+    .map((r, i) => ({ row: from + i, r: r }))
+    .filter(x => x.r[0] instanceof Date && String(x.r[1]).trim())
+    .map(x => ({ t: x.r[0], name: String(x.r[1]).trim(), type: String(x.r[2]).trim(), note: String(x.r[4] || '').trim(), row: x.row }));
+}
+
+// 오늘 기록 → 상태: in(근무) | field(외근) | out(퇴근) | vac(휴가) | none
+function stateOf_(mine) {
+  const last = mine[mine.length - 1];
+  if (!last) return 'none';
+  if (last.type === '휴가') return 'vac';
+  if (last.type === '출근') return last.note === '외근' ? 'field' : 'in';
+  return 'out';
 }
 
 function day_(d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); }
@@ -120,9 +132,11 @@ function init_() {
       const mine = recs.filter(r => r.name === s.name);
       const last = mine[mine.length - 1];
       const firstIn = mine.filter(r => r.type === '출근')[0];
+      const state = stateOf_(mine);
       return {
         name: s.name,
-        state: last ? (last.type === '출근' ? 'in' : 'out') : 'none',
+        state: state === 'field' ? 'in' : state, // 단말기 화면용 (외근도 근무 중)
+        detail: state,
         since: last ? clock_(last.t) : '',
         firstIn: firstIn ? clock_(firstIn.t) : ''
       };
@@ -177,6 +191,40 @@ function punch_(p) {
   }
 }
 
+/* ---------- 대시보드에서 대신 처리 (PIN 없이 KEY로만 — 기록 비고에 '대시보드'로 남음) ----------
+ * op: in(출근) | out(퇴근) | field(외근 출근) | vac(오늘 휴가) | undo(오늘 마지막 기록 삭제) */
+function admin_(p) {
+  const name = String(p.name || '').trim(), op = String(p.op || '');
+  if (!staff_().some(s => s.name === name)) return { ok: false, error: '직원 탭에 없는 이름이에요' };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const now = new Date(), sh = sheet_('기록');
+    const mine = recent_(800).filter(r => r.name === name && day_(r.t) === day_(now));
+    const last = mine[mine.length - 1];
+    if (op === 'undo') {
+      if (!last) return { ok: false, error: '오늘 지울 기록이 없어요' };
+      sh.deleteRow(last.row);
+      return { ok: true, name: name, undone: last.type + ' ' + clock_(last.t) };
+    }
+    const map = { in: ['출근', '대시보드'], out: ['퇴근', '대시보드'], field: ['출근', '외근'], vac: ['휴가', '대시보드'] };
+    const m = map[op];
+    if (!m) return { ok: false, error: '알 수 없는 동작' };
+    if (op === 'out' && (!last || last.type !== '출근')) return { ok: false, error: '출근 기록이 없어서 퇴근 처리할 수 없어요' };
+    if ((op === 'in' || op === 'field') && last && last.type === '출근' && (last.note === '외근') === (op === 'field')) return { ok: false, error: '이미 ' + (op === 'field' ? '외근' : '근무') + ' 중이에요' };
+    if (op === 'vac' && mine.some(r => r.type === '휴가')) return { ok: false, error: '이미 휴가로 처리돼 있어요' };
+    // 근무 중에 외근↔출근 전환은 퇴근 없이 바로 바꾸면 근무시간이 끊기므로, 기존 출근 행의 비고만 바꿈
+    if ((op === 'in' || op === 'field') && last && last.type === '출근') {
+      sh.getRange(last.row, 5).setValue(op === 'field' ? '외근' : '대시보드');
+      return { ok: true, name: name, type: op === 'field' ? '외근' : '출근', time: clock_(last.t) };
+    }
+    sh.appendRow([now, name, m[0], '대시보드', m[1]]);
+    return { ok: true, name: name, type: op === 'field' ? '외근' : m[0], time: clock_(now) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /* ---------- 개인 현황 (책상 대시보드용) ---------- */
 // 오늘 출퇴근 상태와 이번 달 연장·수당. PIN 없이 KEY만으로 조회하므로 KEY는 대시보드 스크립트에만 두세요.
 function me_(p) {
@@ -189,7 +237,8 @@ function me_(p) {
   const mine = recent_(800).filter(r => r.name === name && day_(r.t) === day_(now));
   const last = mine[mine.length - 1];
   const firstIn = mine.filter(r => r.type === '출근')[0];
-  const out = { ok: true, name: name, month: rep.month, state: last ? (last.type === '출근' ? 'in' : 'out') : 'none',
+  const st0 = stateOf_(mine);
+  const out = { ok: true, name: name, month: rep.month, state: st0 === 'field' ? 'in' : st0, detail: st0,
     firstIn: firstIn ? clock_(firstIn.t) : '', lastOut: last && last.type === '퇴근' ? clock_(last.t) : '',
     days: sum.days || 0, otMin: sum.ot || 0, nightMin: sum.night || 0, holMin: sum.hol || 0, pay: sum.pay || 0,
     hasWage: person.wage > 0, late: sum.late || 0, miss: sum.miss || 0, unit: st.unit };
@@ -201,7 +250,7 @@ function me_(p) {
   }
   out.daily = det.filter(x => x.name === name).map(x => ({ d: x.date, work: x.work, ot: x.ot }));
   // 근무 중이면 지금 퇴근했을 때 기준 오늘 연장 (집계에는 아직 '퇴근 누락'으로 빠져 있음)
-  if (out.state === 'in' && last) {
+  if (out.state === 'in' && last && last.type === '출근') {
     const kind = kindOf_(now, st);
     const x = overtimeOf_(minOfDay_(last.t), minOfDay_(now), st, kind);
     out.todayOtMin = Math.floor(x.ot / st.unit) * st.unit;
@@ -280,8 +329,9 @@ function buildReport_(month) {
     const kind = kindOf_(d, st), holiday = kind === 'holiday';
     let open = null, work = 0, ot = 0, night = 0;
     const notes = [];
+    const vac = list.some(r => r.type === '휴가');
     list.forEach(r => {
-      if (r.note) notes.push(r.note);
+      if (r.note && r.note !== '대시보드') notes.push(r.note);
       if (r.type === '출근') { if (open) notes.push('퇴근 누락(' + clock_(open.t) + ')'); open = r; }
       else if (r.type === '퇴근') {
         if (!open) { notes.push('출근 누락(' + clock_(r.t) + ')'); return; }
@@ -300,7 +350,7 @@ function buildReport_(month) {
       date: day_(d), wd: '일월화수목금토'.charAt(+Utilities.formatDate(d, TZ, 'u') % 7), name: name,
       in: ins.length ? clock_(ins[0].t) : '', out: outs.length ? clock_(outs[outs.length - 1].t) : '',
       work: work, ot: ot, night: night, hol: hol8 + holOver, pay: pay, late: !holiday && ins.length && minOfDay_(ins[0].t) > st.start,
-      note: (holiday ? '휴일 ' : '') + notes.join(', ')
+      note: ((vac ? '휴가 ' : '') + (holiday ? '휴일 ' : '') + notes.join(', ')).trim(), vac: vac
     });
   });
 
@@ -310,6 +360,7 @@ function buildReport_(month) {
   });
   detail.forEach(x => {
     const s = sum[x.name];
+    if (x.vac && !x.work) { s.vac = (s.vac || 0) + 1; return; }
     s.days++; s.work += x.work; s.ot += x.ot; s.night += x.night; s.hol += x.hol; s.pay += x.pay;
     if (x.late) s.late++;
     if (/누락/.test(x.note)) s.miss++;

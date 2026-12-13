@@ -164,7 +164,7 @@ function render(){
     return;
   }
   box.innerHTML = staff.map(function(s, i){
-    var st = s.state === 'in' ? '근무 중 · ' + s.since + ' 출근' : s.state === 'out' ? '퇴근 · ' + s.since : '미출근';
+    var st = s.detail === 'field' ? '외근 · ' + s.since : s.state === 'in' ? '근무 중 · ' + s.since + ' 출근' : s.state === 'out' ? '퇴근 · ' + s.since : s.state === 'vac' ? '휴가' : '미출근';
     return '<div class="p ' + s.state + '" data-i="' + i + '"><div class="nm">' + esc(s.name) + '</div><div class="st"><i></i>' + esc(st) + '</div></div>';
   }).join('');
 }

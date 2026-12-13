@@ -171,7 +171,17 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 
 /* 사무실 · 습관 */
 .ofl{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.5rem}
-.ofp{font-size:.9rem;padding:.3rem .7rem;border-radius:99px;background:var(--panel2);color:var(--dim);white-space:nowrap}
+.ofp{font-size:.95rem;padding:.35rem .8rem .35rem .4rem;border-radius:99px;background:var(--panel2);color:var(--dim);white-space:nowrap;border:1px solid transparent;display:inline-flex;align-items:center;gap:.35rem;min-height:2.4rem;font-family:inherit}
+.ofp .ofd{font-style:normal;display:inline-flex;align-items:center;justify-content:center;width:1.8rem;height:1.8rem;border-radius:50%;background:rgba(127,127,127,.15);font-size:1rem}
+.ofp:active{border-color:var(--accent)}
+.ofp.field{background:rgba(245,185,74,.15);color:var(--warn)}.ofp.field b{color:var(--text)}
+.ofp.vac{background:rgba(180,120,255,.13);color:#b48cff}.ofp.vac b{color:var(--text)}
+.ombtns{display:grid;grid-template-columns:1fr 1fr;gap:.6rem;padding:.9rem}
+.ombtns button{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:1rem .5rem;font-size:1.15rem;font-weight:700;color:var(--text);min-height:3.8rem}
+.ombtns button:disabled{opacity:.3}
+.ombtns button.arm{background:var(--bad);border-color:var(--bad);color:#fff}
+.ombtns .wide{grid-column:1/-1;font-size:1rem;color:var(--muted)}
+#omMsg{padding:0 .9rem;font-size:1rem;color:var(--warn);min-height:1.5rem}
 .ofp b{font-weight:700;color:var(--muted)}
 .ofp.in{background:rgba(62,207,142,.15);color:var(--good)}
 .ofp.in b{color:var(--text)}
@@ -309,7 +319,7 @@ body:not(.portrait) #bmList{flex:0 0 42%;border-top:none;border-left:1px solid v
 #night{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity 2s;z-index:8}
 #night.on{opacity:.78;pointer-events:auto}
 #night.clock{opacity:1;pointer-events:auto}
-#nClock{display:none;position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);text-align:center;color:#8a8f98;white-space:nowrap;transition:left 3s,top 3s}
+#nClock{display:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;color:#8a8f98;white-space:nowrap}
 #night.clock #nClock{display:block}
 #nTime{font-size:min(9rem,30vw);font-weight:200;line-height:1;font-variant-numeric:tabular-nums;color:#b8bdc6}
 #nDate{font-size:1.25rem;margin-top:.6rem}
@@ -512,6 +522,21 @@ body.portrait #clock{flex:none}
     <div class="prow"><span class="lbl">직접 입력</span><input id="spText" maxlength="30" placeholder="예: 3층 회의실에 있어요" style="flex:1;min-width:10rem"></div>
     <div class="prow" id="spUntil"><span class="lbl">돌아올 시각</span></div>
     <div class="prow"><button class="btn" id="spGo" style="flex:1">표시하기</button></div>
+  </div>
+</div>
+
+<div id="om" class="ovl hide">
+  <div class="ovh"><div class="t"><b id="omName"></b><span id="omSub"></span></div><button class="iconbtn" data-close="om">✕</button></div>
+  <div class="ovbody">
+    <div class="ombtns" id="omBtns">
+      <button type="button" data-op="in">🟢 출근</button>
+      <button type="button" data-op="out">🔵 퇴근</button>
+      <button type="button" data-op="field">🚗 외근</button>
+      <button type="button" data-op="vac">🌴 휴가</button>
+      <button type="button" data-op="undo" class="wide">↩ 마지막 기록 취소</button>
+    </div>
+    <div id="omMsg"></div>
+    <p class="hint" style="padding:0 .9rem">출퇴근 기록 시트에 '대시보드'로 남아요. 외근 → 출근으로 바꾸면 근무시간은 이어서 계산돼요.</p>
   </div>
 </div>
 
@@ -1533,9 +1558,8 @@ function renderNightClock(d, full){
   $('#nInfo').innerHTML = info.join('<br>');
 }
 function moveNightClock(){
-  var c = $('#nClock');
-  c.style.left = (40 + Math.random() * 20) + '%';
-  c.style.top = (32 + Math.random() * 26) + '%';
+  // 가운데 고정 (번인 방지 이동 없음 — 야간엔 글자가 어둡고 밝기가 낮아 부담이 적음)
+  var c = $('#nClock'); c.style.left = '50%'; c.style.top = '50%';
 }
 $('#night').onclick = function(){ nightSnooze = Date.now() + 60e3; applyNight(); setTimeout(applyNight, 61e3); };
 
@@ -1817,14 +1841,49 @@ function renderOffice(){
   var card = $('#office'), on = M().cards.office && !!office;
   show(card, on);
   if (!on) return;
-  var st = office.staff || [], inN = st.filter(function(s){ return s.state === 'in'; }).length;
+  var st = office.staff || [], inN = st.filter(function(s){ return s.state === 'in' || s.state === 'field'; }).length;
   $('#ofCount').textContent = '· 출근 ' + inN + ' / ' + st.length + '명';
   $('#ofUpd').textContent = officeErr ? '⚠ ' + officeErr : (officeAt ? hm(officeAt) + ' 기준' : '');
-  var order = { in:0, out:1, none:2 };
-  $('#ofList').innerHTML = st.length ? st.slice().sort(function(a, b){ return order[a.state] - order[b.state]; }).map(function(s){
-    var t = s.state === 'in' ? '🟢 <b>' + esc(s.name) + '</b> ' + esc(s.firstIn || s.since) : s.state === 'out' ? '🔵 <b>' + esc(s.name) + '</b> 퇴근 ' + esc(s.since) : '⚪ <b>' + esc(s.name) + '</b> 미출근';
-    return '<span class="ofp ' + s.state + '">' + t + '</span>';
+  var order = { in:0, field:1, out:2, vac:3, none:4 };
+  $('#ofList').innerHTML = st.length ? st.slice().sort(function(a, b){ return (order[a.state] || 0) - (order[b.state] || 0); }).map(function(s){
+    var t = s.state === 'in' ? '<b>' + esc(s.name) + '</b> ' + esc(s.firstIn || s.since) : s.state === 'field' ? '<b>' + esc(s.name) + '</b> 외근' :
+      s.state === 'out' ? '<b>' + esc(s.name) + '</b> 퇴근 ' + esc(s.since) : s.state === 'vac' ? '<b>' + esc(s.name) + '</b> 휴가' : '<b>' + esc(s.name) + '</b> 미출근';
+    return '<button type="button" class="ofp ' + s.state + '" data-name="' + esc(s.name) + '"><i class="ofd">' + (OF_ICON[s.state] || '⚪') + '</i>' + t + '</button>';
   }).join('') : '<div class="empty">직원 탭에 등록된 사람이 없어요</div>';
+}
+
+var OF_ICON = { in:'🟢', field:'🚗', out:'🔵', vac:'🌴', none:'⚪' };
+var OF_LABEL = { in:'근무 중', field:'외근 중', out:'퇴근', vac:'휴가', none:'미출근' };
+var ofSel = null, ofBusy = false;
+$('#ofList').addEventListener('click', function(ev){
+  var b = ev.target.closest('.ofp'); if (!b || !office) return;
+  var nm = b.getAttribute('data-name'), s = (office.staff || []).filter(function(x){ return x.name === nm; })[0]; if (!s) return;
+  ofSel = nm;
+  $('#omName').textContent = (OF_ICON[s.state] || '') + ' ' + nm;
+  $('#omSub').textContent = '지금: ' + (OF_LABEL[s.state] || s.state) + (s.since && s.state !== 'none' ? ' · ' + s.since : '');
+  [].forEach.call($('#omBtns').querySelectorAll('button'), function(x){
+    var op = x.getAttribute('data-op');
+    x.disabled = (op === 'out' && !(s.state === 'in' || s.state === 'field')) || (op === 'in' && s.state === 'in') || (op === 'field' && s.state === 'field') || (op === 'vac' && s.state === 'vac') || (op === 'undo' && s.state === 'none');
+  });
+  $('#omMsg').textContent = '';
+  openOv('om');
+});
+$('#omBtns').addEventListener('click', function(ev){
+  var b = ev.target.closest('button'); if (!b || b.disabled || ofBusy || !ofSel) return;
+  var op = b.getAttribute('data-op');
+  if (op === 'undo' && !b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = '한 번 더 누르면 취소'; setTimeout(function(){ b.classList.remove('arm'); b.textContent = '↩ 마지막 기록 취소'; }, 3000); return; }
+  ofBusy = true; $('#omMsg').textContent = '처리 중…';
+  fetch(api('office', { op:op, name:ofSel })).then(function(r){ return r.json(); }).then(function(j){
+    if (j.staff) { office = { ok:true, company:j.company, staff:j.staff }; officeAt = new Date(); officeErr = null; renderOffice(); }
+    if (!j.ok) { $('#omMsg').textContent = '⚠ ' + (j.error || '처리 실패'); return; }
+    var r = j.result || {};
+    closeOv('om'); toastMsg('✅ ' + ofSel + ' ' + (r.undone ? r.undone + ' 기록 취소' : (r.type || '') + ' 처리 ' + (r.time || '')));
+    if (ofSel === cfg.attName) { att = null; loadAtt(); }
+  }).catch(function(){ $('#omMsg').textContent = '⚠ 연결 실패'; }).then(function(){ ofBusy = false; });
+});
+function toastMsg(t){
+  var ts = $('#toast'); ts.innerHTML = esc(t); ts.setAttribute('data-id', ''); ts.style.background = 'var(--good)'; show(ts, true);
+  clearTimeout(toastMsg.t); toastMsg.t = setTimeout(function(){ show(ts, false); ts.style.background = ''; }, 3000);
 }
 
 /* ---------- 3. Wi-Fi QR (QR 그리는 코드는 공개 CDN에서 받고, 비밀번호는 기기 밖으로 보내지 않음) ---------- */
