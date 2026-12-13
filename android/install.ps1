@@ -10,7 +10,7 @@ param(
   [switch]$Owner,                              # 앱을 기기 소유자로 지정 (묻지 않고 자동 업데이트, 홈 고정)
   [string]$Apk                                 # 직접 받은 APK 경로 (비우면 GitHub 최신 버전을 받음)
 )
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'  # adb가 경고를 stderr로 내보내도 멈추지 않게
 $pkg = 'com.desk.kiosk'
 if (-not (Get-Command adb -ErrorAction SilentlyContinue)) { throw 'adb가 없어요. Android platform-tools를 설치하세요.' }
 
@@ -37,6 +37,7 @@ if ($LASTEXITCODE -ne 0) { throw '설치 실패. 위 오류 메시지를 확인�
 
 adb -s $Ip shell pm grant $pkg android.permission.CAMERA 2>$null
 adb -s $Ip shell appops set $pkg REQUEST_INSTALL_PACKAGES allow 2>$null   # 앱 스스로 업데이트 허용
+adb -s $Ip shell appops set $pkg SYSTEM_ALERT_WINDOW allow 2>$null        # 업데이트·재부팅 뒤 자동으로 다시 열기
 adb -s $Ip shell cmd package set-home-activity "$pkg/.MainActivity" 2>$null
 adb -s $Ip shell settings put global stay_on_while_plugged_in 7
 
