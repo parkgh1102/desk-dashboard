@@ -1375,13 +1375,19 @@ $('#adBody').addEventListener('click', function(ev){
   var q = { action:'adminOp', apin:adminPinV, op:op, name:name };
   if (tk) { var inp = $('#adBody').querySelector('[data-tm="' + tk + '"]'); if (inp && inp.value) q.time = inp.value; }
   if (op === 'fixout') { q.date = b.getAttribute('data-d'); if (!q.time) return; }
-  b.disabled = true; $('#adMsg').textContent = '처리 중…';
+  b.disabled = true; b.textContent = op === 'mail' ? '보내는 중…' : '처리 중…';
+  loading(true, op === 'mail' ? '근무 확인서 메일 보내는 중…' : '처리 중…');
   api(q).then(function(j){
+    loading(false);
     if (j.staff) adData = j;
     var r = j.result || {};
-    renderAdmin(!j.ok ? '⚠ ' + (j.error || '처리 실패') : r.msg ? r.msg : '✅ ' + name + ' ' + (r.undone ? '마지막 기록 취소' : (r.type || '') + ' ' + (r.time || '')));
+    var msg = !j.ok ? '⚠ ' + (j.error || '처리 실패') : r.msg ? (r.ok ? '✅ ' : '⚠ ') + r.msg : '✅ ' + name + ' ' + (r.undone ? '마지막 기록 취소' : (r.type || '') + ' ' + (r.time || ''));
+    renderAdmin(msg);
+    if (op === 'mail' && j.ok && r.ok) { showResultSimple('📧', '메일 보냈어요', '', esc(r.msg)); resHome = false; startResultTimer(3); }
+    else if (!j.ok || (op === 'mail' && !r.ok)) showFail(msg.replace(/^⚠ /, ''));
+    else toast(msg);
     load();
-  }).catch(function(){ b.disabled = false; $('#adMsg').textContent = '⚠ 네트워크 오류'; });
+  }).catch(function(){ loading(false); b.disabled = false; b.textContent = '다시 시도'; showFail('네트워크 오류 · 다시 시도하세요'); });
 });
 
 /* ---------- 주기 작업 ---------- */
