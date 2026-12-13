@@ -216,6 +216,16 @@ body.focusing #clock{border-color:var(--bad);box-shadow:inset 0 0 0 2px var(--ba
 #wfInfo{font-size:1.3rem;font-weight:700}
 #wfInfo span{display:block;font-size:1rem;color:var(--muted);font-weight:500;margin-top:.3rem}
 
+/* 화면 끄기 · 브리핑 */
+#away{position:fixed;inset:0;z-index:30;background:#000;cursor:pointer}
+.bsec{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:.9rem 1rem;margin:.7rem .9rem 0}
+.bh{font-size:.85rem;color:var(--muted);font-weight:700;margin-bottom:.4rem}
+.bbig{font-size:2.2rem;font-weight:800;line-height:1.2}
+.bbig span{font-size:1rem;font-weight:600;color:var(--muted)}
+.bli{font-size:1.15rem;padding:.2rem 0;line-height:1.4}
+.bli b{font-variant-numeric:tabular-nums;margin-right:.3rem}
+.bli.dim{color:var(--dim)}
+
 /* 버스 노선 · 지도 */
 .trow.tap{cursor:pointer}
 .trow.tap:active{background:var(--panel2)}
@@ -391,6 +401,7 @@ body.portrait #clock{flex:none}
       <div class="fx hide" id="fx"></div>
       <div class="timers hide" id="timers"></div>
       <div class="quick" id="quick">
+        <button type="button" data-q="brief">☀️ 브리핑</button>
         <button type="button" data-q="sign">🪧 자리 상태</button>
         <button type="button" data-q="timer">⏱ 타이머</button>
         <button type="button" data-q="cal">🗓 달력</button>
@@ -485,6 +496,12 @@ body.portrait #clock{flex:none}
 <div id="meet" class="hide" title="탭하면 닫기"></div>
 
 <div id="toast" class="hide"></div>
+<div id="away" class="hide"></div>
+
+<div id="br" class="ovl hide">
+  <div class="ovh"><div class="t"><b id="brTitle"></b><span id="brSub"></span></div><button class="iconbtn" id="brSay" title="다시 듣기">🔊</button><button class="iconbtn" id="brClose">✕</button></div>
+  <div class="ovbody" id="brBody" style="padding-bottom:1rem"></div>
+</div>
 
 <div id="sign" class="hide"><div id="sgIn"><div id="sgEmoji"></div><div id="sgText"></div><div id="sgSub"></div><div id="sgClock"></div><button type="button" id="sgOff">해제</button></div></div>
 
@@ -623,6 +640,21 @@ body.portrait #clock{flex:none}
       <label>Wi-Fi 비밀번호<input type="text" name="wifiPass"></label>
       <label class="chk"><input type="checkbox" name="wifiShowPass"> QR 아래 비밀번호도 표시</label>
     </div>
+    <h3>화면 · 음성</h3>
+    <div class="row">
+      <label class="chk"><input type="checkbox" name="presenceOn"> 아무도 없으면 화면 끄기 (전면 카메라로 움직임 감지)</label>
+      <label>몇 분 동안 움직임이 없으면<input type="number" min="1" max="120" name="awayMin"></label>
+    </div>
+    <p class="hint" id="presInfo"></p>
+    <div class="row">
+      <label class="chk"><input type="checkbox" name="voiceOn"> 음성 알림 (일정 알림 · 타이머 · 퇴근 시간)</label>
+      <button type="button" class="btn ghost" id="voiceTest" style="flex:none">🔊 음성 테스트</button>
+    </div>
+    <div class="row">
+      <label class="chk"><input type="checkbox" name="briefAuto"> 아침에 처음 다가가면 브리핑 자동 표시</label>
+      <label>시작 (시)<input type="number" min="0" max="23" name="briefFrom"></label>
+      <label>끝 (시)<input type="number" min="0" max="23" name="briefTo"></label>
+    </div>
     <p>택배는 Apps Script에 스마트택배 키를 넣어야 동작해요. 송장은 여기서 추가하거나 시트의 '택배' 탭에 적으면 됩니다.</p>
     <p>설정은 이 기기에만 저장됩니다.</p>
     <div class="acts">
@@ -675,7 +707,8 @@ var DEFAULTS = { scriptUrl:'', key:'', nightOn:true, nightStart:22, nightEnd:7, 
   workStart:'09:00', workEnd:'18:00', lunchStart:'12:00', lunchEnd:'13:00', focusMin:25, breakMin:5, mode:'work',
   alertMin:5, autoMode:false, newsOn:true, newsQuery:'',
   nightClock:true, nightOffWork:false, attName:'', fxOn:true, fxList:'USD,JPY,EUR', lunchMenu:'',
-  habits:'', wifiSsid:'', wifiPass:'', wifiShowPass:true };
+  habits:'', wifiSsid:'', wifiPass:'', wifiShowPass:true,
+  presenceOn:false, awayMin:10, voiceOn:false, briefAuto:true, briefFrom:6, briefTo:11 };
 var saved = store.get('dash.cfg', {});
 var cfg = Object.assign({}, DEFAULTS, saved);
 cfg.modes = {
@@ -723,11 +756,13 @@ function tick(){
   tickTimers();
   if (sign.text && d.getSeconds() === 0) renderSignClock();
   if (d.getSeconds() % 10 === 0) checkMeetings();
+  if (d.getSeconds() % 5 === 0) checkAway();
   if (minChanged) {
     lastMin = d.getMinutes();
     var lu = lunarOf(d);
     $('#date').textContent = fmtDate.format(d) + (lu ? ' · 음력 ' + (lu.leap ? '윤' : '') + lu.m + '.' + lu.d : '');
     renderAgenda(); renderWork(); applyNight(); renderTransit(); renderDday(); renderTips(); renderLunch(); renderHabits();
+    voiceTick(d);
     if (d.getHours() === 4 && d.getMinutes() === 0) location.reload();
   }
 }
@@ -1458,7 +1493,8 @@ function checkMeetings(){
     '<div class="ms">' + hm(next.s) + ' – ' + hm(next.e) + (next.location ? ' · 📍 ' + esc(next.location) : '') + '</div>';
   show(box, true);
   if (!meetSeen[id]) {
-    meetSeen[id] = Date.now(); beep(4);
+    meetSeen[id] = Date.now(); beep(4); presActivity('alert');
+    setTimeout(function(){ say((mins ? mins + '분 뒤 ' : '지금 ') + (next.title || '일정') + (mins ? ' 일정이 있어요.' : ' 일정이 시작돼요.')); }, 1600);
     Object.keys(meetSeen).forEach(function(k){ if (Date.now() - meetSeen[k] > 2 * 864e5) delete meetSeen[k]; });
     store.set('dash.meetSeen', meetSeen);
   }
@@ -1692,6 +1728,7 @@ $('#quick').addEventListener('click', function(ev){
   else if (q === 'cal') openMonth();
   else if (q === 'report') openReport();
   else if (q === 'wifi') openWifi();
+  else if (q === 'brief') openBrief(false);
 });
 function renderQuick(){ show($('#qWifi'), !!cfg.wifiSsid); }
 
@@ -1914,7 +1951,8 @@ function tickTimers(){
   if (fired || before !== timers.length) saveTimers();
   if (fired) {
     beep(5); setTimeout(function(){ beep(5); }, 2500);
-    timerToast(fired);
+    timerToast(fired); presActivity('alert');
+    setTimeout(function(){ say(fired.name + ' 타이머가 끝났어요.'); }, 1800);
     nightSnooze = Date.now() + 60e3; applyNight();
   }
   renderTimers();
@@ -2027,6 +2065,184 @@ function renderReport(){
   $('#rpBody').innerHTML = html;
 }
 
+/* ---------- 사람 감지: 아무도 없으면 화면 끄기, 다가오면 켜기 ----------
+ * 움직임은 ① Fully Kiosk PLUS 움직임 감지(onMotion) 또는 ② 이 페이지가 직접 전면 카메라를 저해상도로 보고 판단.
+ * 감지 수단이 하나도 없으면 화면을 끄지 않아요 (터치만으로는 대시보드를 볼 수 없으니까). */
+var pres = { last:Date.now(), away:false, src:'', camErr:'', motionAt:0, quietUntil:0 };
+function fk(){ return window.fully && typeof window.fully.setScreenBrightness === 'function' ? window.fully : null; }
+function presActivity(kind){
+  if (kind === 'motion') { if (Date.now() < pres.quietUntil) return; pres.motionAt = Date.now(); }
+  pres.last = Date.now();
+  if (pres.away) wakeScreen(kind);
+  else if (kind === 'motion') maybeBrief();
+  if ($('#settings').className === 'open') renderPresInfo();
+}
+window.__dashMotion = function(){ if (pres.src !== 'camera') pres.src = 'fully'; presActivity('motion'); };
+try { if (window.fully && typeof window.fully.bind === 'function') window.fully.bind('onMotion', 'window.__dashMotion && window.__dashMotion();'); } catch (e) {}
+['pointerdown','keydown'].forEach(function(t){ document.addEventListener(t, function(){ presActivity('touch'); }, true); });
+
+function sleepScreen(){
+  pres.away = true; pres.quietUntil = Date.now() + 4000; // 화면이 어두워지며 생기는 밝기 변화는 무시
+  show($('#away'), true);
+  var f = fk(); if (f) { try { f.setScreenBrightness(0); } catch (e) {} }
+}
+function wakeScreen(kind){
+  pres.away = false; pres.quietUntil = Date.now() + 3000;
+  show($('#away'), false);
+  var f = fk(); if (f) { try { f.setScreenBrightness(-1); if (f.getScreenOn && !f.getScreenOn()) f.turnScreenOn(); } catch (e) {} }
+  if (kind === 'motion') maybeBrief();
+}
+$('#away').addEventListener('click', function(ev){ ev.stopPropagation(); wakeScreen('touch'); });
+function checkAway(){
+  if (!cfg.presenceOn || !pres.src) { if (pres.away) wakeScreen('touch'); return; }
+  if (pres.away) return;
+  var ae = document.activeElement, busy = timers.some(function(t){ return t.done; }) || $('#settings').className === 'open' ||
+    (ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) || !$('#meet').classList.contains('hide');
+  if (busy) { pres.last = Date.now(); return; }
+  if (Date.now() - pres.last > Math.max(1, +cfg.awayMin || 10) * 6e4) sleepScreen();
+}
+
+var cam = {};
+function startCam(force){
+  if (cam.st || cam.starting || (!cfg.presenceOn && !force)) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { pres.camErr = '카메라를 쓸 수 없는 브라우저'; renderPresInfo(); return; }
+  cam.starting = true;
+  navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user', width:{ ideal:160 }, height:{ ideal:120 }, frameRate:{ ideal:5 } }, audio:false }).then(function(st){
+    cam.starting = false;
+    if (!cfg.presenceOn && $('#settings').className !== 'open') { st.getTracks().forEach(function(t){ t.stop(); }); return; }
+    var v = document.createElement('video'); v.muted = true; v.setAttribute('playsinline', ''); v.srcObject = st;
+    var p = v.play(); if (p && p.catch) p.catch(function(){});
+    var c = document.createElement('canvas'); c.width = 32; c.height = 24;
+    cam = { st:st, v:v, x:c.getContext('2d'), prev:null, timer:setInterval(camStep, 700) };
+    pres.src = 'camera'; pres.camErr = ''; renderPresInfo();
+  }).catch(function(e){
+    cam.starting = false;
+    pres.camErr = e && /NotAllowed|Security|Permission/i.test(e.name) ? '카메라 권한이 없어요' : e && /NotFound|Overconstrained/i.test(e.name) ? '카메라를 찾지 못했어요' : '카메라를 열지 못했어요 (' + (e && e.name || '오류') + ')';
+    renderPresInfo();
+  });
+}
+function stopCam(){
+  if (cam.st) cam.st.getTracks().forEach(function(t){ t.stop(); });
+  clearInterval(cam.timer); cam = {};
+  if (pres.src === 'camera') pres.src = '';
+}
+function camStep(){
+  if (!cam.v || cam.v.readyState < 2 || document.hidden) return;
+  var px;
+  try { cam.x.drawImage(cam.v, 0, 0, 32, 24); px = cam.x.getImageData(0, 0, 32, 24).data; } catch (e) { return; }
+  var n = 768, g = new Uint8Array(n), i, ch = 0;
+  for (i = 0; i < n; i++) g[i] = (px[i * 4] * 3 + px[i * 4 + 1] * 6 + px[i * 4 + 2]) / 10;
+  if (cam.prev) { for (i = 0; i < n; i++) if (Math.abs(g[i] - cam.prev[i]) > 24) ch++; }
+  cam.prev = g;
+  if (ch > n * 0.04) presActivity('motion');
+}
+function renderPresInfo(){
+  var el = $('#presInfo'); if (!el) return;
+  var src = pres.src === 'camera' ? '📷 카메라로 감지 중' : pres.src === 'fully' ? '📷 Fully 움직임 감지 사용 중' : '';
+  var ago = pres.motionAt ? Math.round((Date.now() - pres.motionAt) / 1000) : -1;
+  el.textContent = !cfg.presenceOn && !form.elements.presenceOn.checked ? '꺼져 있어요' :
+    src ? src + (ago >= 0 ? ' · 마지막 움직임 ' + (ago < 60 ? ago + '초' : Math.round(ago / 60) + '분') + ' 전' : ' · 아직 움직임 없음') :
+    '⚠ ' + (pres.camErr || '카메라 준비 중…') + ' — 감지가 안 되면 화면을 끄지 않아요';
+}
+
+/* ---------- 음성 알림 ---------- */
+function say(text, force){
+  if (!force && (!cfg.voiceOn || isNight())) return false;
+  var f = window.fully;
+  try { if (f && typeof f.textToSpeech === 'function') { f.textToSpeech(String(text), 'ko_KR'); return true; } } catch (e) {}
+  try {
+    if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+      speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(String(text)); u.lang = 'ko-KR';
+      var ko = speechSynthesis.getVoices().filter(function(v){ return /^ko/i.test(v.lang); })[0]; if (ko) u.voice = ko;
+      speechSynthesis.speak(u); return true;
+    }
+  } catch (e) {}
+  return false;
+}
+function sayClean(s){ return String(s || '').replace(/[\u2600-\u27BF]|[\uD83C-\uDBFF][\uDC00-\uDFFF]|\uFE0F/g, '').replace(/\s*·\s*/g, ', ').replace(/\s+/g, ' ').trim(); }
+var voiceDay = store.get('dash.voiceDay', {});
+function voiceTick(d){
+  var day = ymdOf(d), now = hm(d);
+  if (voiceDay.day !== day) voiceDay = { day:day };
+  if (cfg.mode === 'work' && d.getDay() >= 1 && d.getDay() <= 5 && now === cfg.workEnd && !voiceDay.off) {
+    voiceDay.off = 1; store.set('dash.voiceDay', voiceDay);
+    say('퇴근 시간이에요. 오늘도 수고 많으셨어요.');
+  }
+}
+
+/* ---------- 아침 브리핑 ---------- */
+var briefTimer = 0, briefSpeech = '';
+function sameDay(a, b){ return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
+function buildBrief(){
+  var d = new Date(), h = d.getHours(), sec = [], sp = [];
+  var hi = h < 11 ? '좋은 아침이에요' : h < 17 ? '좋은 오후예요' : '좋은 저녁이에요';
+  sp.push(hi + '. 오늘은 ' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + '일월화수목금토'.charAt(d.getDay()) + '요일이에요.');
+  if (wxData && wxData.current) {
+    var c = wxData.current, w = wmo(c.weather_code, c.is_day), dl = wxData.daily || {};
+    var mx = dl.temperature_2m_max && Math.round(dl.temperature_2m_max[0]), mn = dl.temperature_2m_min && Math.round(dl.temperature_2m_min[0]);
+    var tips = [].map.call(document.querySelectorAll('#tips .tip'), function(x){ return x.textContent; });
+    sec.push(['날씨 · ' + esc(M().place || ''), '<div class="bbig">' + w[0] + ' ' + Math.round(c.temperature_2m) + '° <span>' + esc(w[1]) + (mx != null ? ' · 최고 ' + mx + '° / 최저 ' + mn + '°' : '') + '</span></div>' +
+      tips.map(function(t){ return '<div class="bli">' + esc(t) + '</div>'; }).join('')]);
+    sp.push('지금 날씨는 ' + w[1] + ', ' + Math.round(c.temperature_2m) + '도' + (mx != null ? ', 최고 ' + mx + '도 최저 ' + mn + '도' : '') + '예요.');
+    tips.forEach(function(t){ sp.push(sayClean(t.replace(/\s*·.*$/, '')) + '.'); });
+  }
+  var todayEv = events.filter(function(e){ return sameDay(e.s, d) || (e.s < d && e.e > d); }).filter(function(e){ return e.allDay || e.e > d; })
+    .sort(function(a, b){ return (b.allDay - a.allDay) || (a.s - b.s); });
+  sec.push(['오늘 일정 ' + (todayEv.length ? todayEv.length + '개' : ''), todayEv.length ? todayEv.slice(0, 6).map(function(e){
+    return '<div class="bli"><b>' + (e.allDay ? '종일' : hm(e.s)) + '</b> ' + esc(e.title || '(제목 없음)') + '</div>'; }).join('') : '<div class="bli dim">남은 일정 없음</div>']);
+  var timed = todayEv.filter(function(e){ return !e.allDay; });
+  sp.push(todayEv.length ? '오늘 일정은 ' + todayEv.length + '개예요. ' + timed.slice(0, 3).map(function(e){ return e.s.getHours() + '시' + (e.s.getMinutes() ? ' ' + e.s.getMinutes() + '분' : '') + ' ' + (e.title || '일정'); }).join(', ') + (timed.length ? '.' : '') : '오늘 남은 일정은 없어요.');
+  var td = todoList().filter(function(t){ return !t.done; });
+  if (M().cards.todo) {
+    sec.push(['할 일 ' + (td.length ? td.length + '개' : ''), td.length ? td.slice(0, 4).map(function(t){ return '<div class="bli">☐ ' + esc(t.text) + '</div>'; }).join('') + (td.length > 4 ? '<div class="bli dim">외 ' + (td.length - 4) + '개</div>' : '') : '<div class="bli dim">할 일 없음 🎉</div>']);
+    if (td.length) sp.push('할 일이 ' + td.length + '개 남았어요.');
+  }
+  var b = transit && transit.bus;
+  if (b && b.items && b.items.length && transitNow()) {
+    var bi = b.items.slice(0, 3);
+    sec.push(['🚌 ' + esc(b.station || ''), bi.map(function(it){ return '<div class="bli"><b style="color:' + routeColor(it) + '">' + esc(it.route) + '</b> ' + esc(it.a1) + '</div>'; }).join('')]);
+    sp.push(bi.slice(0, 2).map(function(it){ return it.route + '번 버스 ' + String(it.a1 || '').replace(/\[.*?\]|\(.*?\)|\s*·.*$/g, '').replace(/\s+/g, ' ').trim(); }).join(', ') + '.');
+  }
+  var notes = [];
+  ddayItems().forEach(function(x){
+    if (x.weekly && x.n === 0) notes.push('♻️ 오늘 ' + x.name);
+    else if (x.yearly && x.n <= 3) notes.push('🎂 ' + (x.n ? x.n + '일 뒤 ' : '오늘 ') + x.name);
+    else if (!x.yearly && !x.weekly && x.n >= 0 && x.n <= 1) notes.push('📌 ' + x.name + (x.n ? ' 내일' : ' 오늘'));
+  });
+  if (att && cfg.mode === 'work' && att.state === 'none' && d.getDay() >= 1 && d.getDay() <= 6) notes.push('🕘 아직 출근 처리 전이에요');
+  (parcels || []).forEach(function(p){ if (+p.level === 5 && !p.done) notes.push('📦 ' + (p.memo || '택배') + ' 배송 출발했어요'); });
+  if (notes.length) {
+    sec.push(['알림', notes.map(function(t){ return '<div class="bli">' + esc(t) + '</div>'; }).join('')]);
+    notes.forEach(function(t){ sp.push(sayClean(t) + '.'); });
+  }
+  sp.push('좋은 하루 보내세요.');
+  return { title:hi, sub:fmtDate.format(d), sec:sec, speech:sp.join(' ') };
+}
+function openBrief(auto){
+  var b = buildBrief();
+  $('#brTitle').textContent = (new Date().getHours() < 11 ? '☀️ ' : '👋 ') + b.title;
+  $('#brSub').textContent = b.sub;
+  $('#brBody').innerHTML = b.sec.map(function(s){ return '<div class="bsec"><div class="bh">' + s[0] + '</div>' + s[1] + '</div>'; }).join('');
+  briefSpeech = b.speech;
+  openOv('br');
+  clearTimeout(briefTimer); briefTimer = setTimeout(function(){ closeBrief(); }, 90e3);
+  if (auto) say(b.speech); else if (cfg.voiceOn) say(b.speech, true);
+}
+function closeBrief(){
+  clearTimeout(briefTimer); closeOv('br');
+  try { if (window.fully && window.fully.stopTextToSpeech) window.fully.stopTextToSpeech(); else if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
+}
+$('#brClose').onclick = closeBrief;
+$('#brSay').onclick = function(){ if (!say(briefSpeech, true)) this.textContent = '🔇 음성 엔진 없음'; };
+function maybeBrief(){
+  if (!cfg.briefAuto || isNight()) return;
+  var d = new Date(), day = ymdOf(d);
+  if (!inHours(d.getHours(), +cfg.briefFrom || 0, +cfg.briefTo || 0)) return;
+  if (store.get('dash.briefDay', '') === day) return;
+  if (!$('#settings').className && $('#br').classList.contains('hide')) { store.set('dash.briefDay', day); openBrief(true); }
+}
+
 /* ---------- 모드 (회사 / 집) ---------- */
 function applyMode(){
   var m = M(), c = m.cards;
@@ -2067,7 +2283,7 @@ $('#themeBtn').onclick = function(){ theme = theme === 'light' ? 'dark' : 'light
 /* ---------- 설정 창 ---------- */
 var form = $('#setForm');
 var GLOBAL_KEYS = ['scriptUrl','key','showSec','nightOn','nightStart','nightEnd','workStart','workEnd','lunchStart','lunchEnd','focusMin','breakMin','alertMin','autoMode','newsOn','newsQuery',
-  'nightClock','nightOffWork','attName','fxOn','fxList','lunchMenu','habits','wifiSsid','wifiPass','wifiShowPass'];
+  'nightClock','nightOffWork','attName','fxOn','fxList','lunchMenu','habits','wifiSsid','wifiPass','wifiShowPass','presenceOn','awayMin','voiceOn','briefAuto','briefFrom','briefTo'];
 var MODE_KEYS = ['place','lat','lon','bus','subway','tStart','tEnd'];
 var CARD_KEYS = ['weather','work','transit','agenda','todo','parcel','office','habit'];
 function setField(name, v){ var el = form.elements[name]; if (!el) return; if (el.type === 'checkbox') el.checked = !!v; else el.value = v; }
@@ -2079,6 +2295,8 @@ function openSettings(){
   CARD_KEYS.forEach(function(k){ setField('c_' + k, m.cards[k]); });
   pendingIp = null; renderNetInfo();
   $('#settings').className = 'open';
+  if (form.elements.presenceOn.checked) startCam();
+  renderPresInfo();
 }
 var pendingIp = null;
 function maskIp(ip){ return ip ? String(ip).replace(/\.\d+$/, '.*') : '없음'; }
@@ -2092,7 +2310,9 @@ $('#netBtn').onclick = function(){
   getIp().then(function(ip){ pendingIp = ip; form.elements.autoMode.checked = true; renderNetInfo(); })
     .catch(function(){ $('#netInfo').textContent = '네트워크를 확인하지 못했어요'; });
 };
-function closeSettings(){ $('#settings').className = ''; }
+function closeSettings(){ $('#settings').className = ''; if (!cfg.presenceOn) stopCam(); }
+$('#voiceTest').onclick = function(){ this.textContent = say('안녕하세요. 음성 알림이 이렇게 들려요.', true) ? '🔊 재생했어요' : '🔇 이 기기엔 음성 엔진이 없어요'; };
+form.elements.presenceOn.addEventListener('change', function(){ if (this.checked) startCam(true); renderPresInfo(); });
 $('#gear').onclick = openSettings;
 $('#setCancel').onclick = closeSettings;
 form.addEventListener('submit', function(ev){
@@ -2125,6 +2345,10 @@ form.addEventListener('submit', function(ev){
   cfg.lunchMenu = f.lunchMenu.value.trim();
   cfg.habits = f.habits.value.trim();
   cfg.wifiSsid = f.wifiSsid.value.trim(); cfg.wifiPass = f.wifiPass.value; cfg.wifiShowPass = f.wifiShowPass.checked;
+  cfg.presenceOn = f.presenceOn.checked; cfg.awayMin = Math.max(1, num(f.awayMin.value, 10));
+  cfg.voiceOn = f.voiceOn.checked; cfg.briefAuto = f.briefAuto.checked;
+  cfg.briefFrom = num(f.briefFrom.value, 6); cfg.briefTo = num(f.briefTo.value, 11);
+  pres.last = Date.now(); if (cfg.presenceOn) startCam(); else stopCam();
   if (pendingIp) { m.ip = pendingIp; lastIp = pendingIp; pendingIp = null; }
   saveCfg(); closeSettings();
   events = []; syncErr = null; lastMin = -1;
@@ -2167,6 +2391,7 @@ checkUpdate(); setInterval(checkUpdate, 30 * 60e3);
 loadNews(); setInterval(loadNews, 15 * 60e3);
 renderLunch();
 renderQuick(); renderTimers(); renderSign(); renderHabits();
+if (cfg.presenceOn) startCam();
 timers.filter(function(t){ return t.done; }).slice(-1).forEach(timerToast);
 loadStatus(); setInterval(loadStatus, 60e3);
 loadOffice(); setInterval(function(){ if (!document.hidden && !isNight()) loadOffice(); }, 3 * 60e3);
