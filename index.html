@@ -600,7 +600,7 @@ body.portrait #clock{flex:none}
   </div>
 </div>
 
-<div id="night" title="탭하면 1분간 대시보드 보기"><div id="nClock"><div id="nTime"></div><div id="nDate"></div><div id="nInfo"></div></div></div>
+<div id="night" title="탭하면 대시보드 보기 (출퇴근 단말기는 홈으로)"><div id="nClock"><div id="nTime"></div><div id="nDate"></div><div id="nInfo"></div></div></div>
 
 <div id="meet" class="hide" title="탭하면 닫기"></div>
 
@@ -817,6 +817,7 @@ body.portrait #clock{flex:none}
     </div>
     <div class="row">
       <label class="chk"><input type="checkbox" name="nightClock"> 야간엔 큰 시계만 (끄면 어둡게만)</label>
+      <p class="hint">야간 시간이라도 출근(근무) 중인 사람이 있으면 야간 화면을 띄우지 않아요. 출퇴근 단말기에서는 시계를 누르면 출퇴근 홈으로 가요.</p>
       <input type="checkbox" name="nightOffWork" class="hide">
     </div>
 
@@ -1717,7 +1718,7 @@ function ddayItems(){
   }).filter(function(x){ return x && x.n >= 0; }).concat(staffBdays(today)).sort(function(a, b){ return a.n - b.n; });
 }
 function staffBdays(today){
-  if (!office || !office.staff || !M().cards.office) return [];
+  if (!office || !office.staff) return [];
   return office.staff.filter(function(s){ return /^\d{2}-\d{2}$/.test(s.bday || ''); }).map(function(s){
     var p = s.bday.split('-'), occ = new Date(today.getFullYear(), +p[0] - 1, +p[1]);
     if (occ < today) occ = new Date(today.getFullYear() + 1, +p[0] - 1, +p[1]);
@@ -1778,6 +1779,7 @@ var nightSnooze = 0, nightView = false;
 function isNight(){
   if (!cfg.nightOn) return false;
   var d = new Date();
+  if (someoneWorking()) return false; // 야간 시간이라도 누가 근무 중이면 대시보드 그대로
   if (+cfg.nightStart !== +cfg.nightEnd && inHours(d.getHours(), cfg.nightStart, cfg.nightEnd)) return true;
   if (cfg.nightOffWork && cfg.mode === 'work') {
     if (d.getDay() === 0) return true;
@@ -1786,6 +1788,7 @@ function isNight(){
   }
   return false;
 }
+function someoneWorking(){ return !!(office && office.staff && office.staff.some(function(s){ return s.state === 'in' || s.state === 'field'; })); }
 function applyNight(){
   var on = isNight() && Date.now() > nightSnooze;
   nightView = on && cfg.nightClock;
@@ -1808,7 +1811,10 @@ function moveNightClock(){
   // 가운데 고정 (번인 방지 이동 없음 — 야간엔 글자가 어둡고 밝기가 낮아 부담이 적음)
   var c = $('#nClock'); c.style.left = '50%'; c.style.top = '50%';
 }
-$('#night').onclick = function(){ nightSnooze = Date.now() + 60e3; applyNight(); setTimeout(applyNight, 61e3); };
+$('#night').onclick = function(){
+  // 출퇴근 단말기에서는 시계를 누르면 출퇴근 홈으로
+  if (KIOSK) { var back = ''; try { back = sessionStorage.getItem('kioskReturn') || ''; } catch (e) {} if (back) { location.href = back; return; } }
+  nightSnooze = Date.now() + 60e3; applyNight(); setTimeout(applyNight, 61e3); };
 
 /* ---------- 환율 (Frankfurter, 유럽중앙은행 기준 · 하루 1번 갱신) ---------- */
 var FX_NAME = { USD:'🇺🇸 달러', JPY:'🇯🇵 엔', EUR:'🇪🇺 유로', CNY:'🇨🇳 위안', GBP:'🇬🇧 파운드', AUD:'🇦🇺 호주달러', CAD:'🇨🇦 캐나다달러', CHF:'🇨🇭 프랑', HKD:'🇭🇰 홍콩달러', SGD:'🇸🇬 싱가포르달러', THB:'🇹🇭 바트', IDR:'🇮🇩 루피아', PHP:'🇵🇭 페소' };
@@ -2119,11 +2125,11 @@ $('#spGo').onclick = function(){
 /* ---------- 2. 사무실 출근 현황 ---------- */
 var office = null, officeErr = null, officeAt = null;
 function loadOffice(){
-  if (!cfg.scriptUrl || !M().cards.office) { renderOffice(); return; }
+  if (!cfg.scriptUrl) { renderOffice(); return; } // 근무 칸은 없앴지만 야간 화면(근무 중 확인)·생일에 씀
   fetch(api('office')).then(function(r){ return r.json(); }).then(function(j){
     if (j.ok) { office = j; officeErr = null; officeAt = new Date(); }
     else { officeErr = j.error; if (j.error === 'not-configured') office = null; }
-  }).catch(function(){ officeErr = '연결 실패'; }).then(function(){ renderOffice(); renderDday(); });
+  }).catch(function(){ officeErr = '연결 실패'; }).then(function(){ renderOffice(); renderDday(); applyNight(); });
 }
 function renderOffice(){
   var c = M().cards, on = c.office && !!office;
@@ -2927,7 +2933,7 @@ loadOil(); setInterval(function(){ if (!document.hidden && !isNight()) loadOil()
 if (cfg.presenceOn) startCam();
 timers.filter(function(t){ return t.done; }).slice(-1).forEach(timerToast);
 loadStatus(); setInterval(loadStatus, 60e3);
-loadOffice(); setInterval(function(){ if (!document.hidden && !isNight()) loadOffice(); }, 3 * 60e3);
+loadOffice(); setInterval(function(){ if (!document.hidden) loadOffice(); }, 3 * 60e3);
 loadFx(); setInterval(loadFx, 3 * 36e5);
 loadAtt(); setInterval(function(){ if (!isNight()) loadAtt(); }, 10 * 60e3);
 loadParcels(); setInterval(loadParcels, 15 * 60e3);
