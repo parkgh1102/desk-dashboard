@@ -26,7 +26,7 @@ input,select{font:inherit;color:var(--text)}
 #hHead .l{flex:1;min-width:0}
 #hHead .r{display:flex;flex-direction:column;align-items:flex-end;gap:.7rem;flex:none}
 #hHead .btns{display:flex;gap:.6rem}
-#hDate{font-size:1.15rem;color:var(--muted);font-weight:600}
+#hDate{font-size:1.15rem;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #hTime{font-size:4.4rem;font-weight:800;letter-spacing:-.02em;line-height:1.05;font-variant-numeric:tabular-nums;white-space:nowrap}
 #hTime small{font-size:1.7rem;color:var(--blue);font-weight:700;margin-left:.15rem}
 #hCo{font-size:.95rem;color:var(--dim);margin-top:.2rem;min-height:1.2rem}
@@ -540,7 +540,7 @@ function tick(){
   var d = new Date();
   $('#hTime').innerHTML = pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + '<small>:' + pad2(d.getSeconds()) + '</small>';
   var hh = d.getHours();
-  $('#hDate').textContent = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + DAYS.charAt(d.getDay()) + '요일 · ' + (hh < 5 ? '늦은 밤이에요' : hh < 11 ? '좋은 아침이에요 ☀️' : hh < 14 ? '점심 맛있게 드세요' : hh < 18 ? '오후도 힘내요' : '오늘도 수고했어요 🌙');
+  $('#hDate').textContent = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + DAYS.charAt(d.getDay()) + '요일 · ' + (hh < 5 ? '늦은 밤' : hh < 11 ? '좋은 아침 ☀️' : hh < 14 ? '맛점하세요' : hh < 18 ? '오후도 힘내요' : '수고했어요 🌙');
   $('#nClock').textContent = pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
   nightCheck(d);
 }
