@@ -1411,10 +1411,12 @@ const FACE_BASE = 5, FACE_MAX = 20;
 function faceDist_(a, b) { let s = 0; for (let i = 0; i < 128; i++) { const d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); }
 function faceLearn_(p) {
   const name = String(p.name || '').trim();
-  const d = p.d;
-  if (!Array.isArray(d) || d.length !== 128 || d.some(v => typeof v !== 'number' || !isFinite(v))) return { ok: false, error: '얼굴 데이터가 올바르지 않아요' };
+  // d: 얼굴 하나 · ds: 여러 개(좌우로 돌린 얼굴 등, 최대 4) · side=1이면 옆얼굴이라 조금 넓게 받음 (정면은 방금 확인됨)
+  const arr = Array.isArray(p.ds) ? p.ds.slice(0, 4) : [p.d];
+  if (arr.some(d => !Array.isArray(d) || d.length !== 128 || d.some(v => typeof v !== 'number' || !isFinite(v)))) return { ok: false, error: '얼굴 데이터가 올바르지 않아요' };
+  const far = String(p.side || '') === '1' ? 0.55 : 0.42;
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(5000)) return { ok: true, skipped: 'busy' };
+  if (!lock.tryLock(8000)) return { ok: true, skipped: 'busy' };
   try {
     const sh = book_().getSheetByName('얼굴');
     if (!sh || sh.getLastRow() < 2) return { ok: false, error: '등록된 얼굴이 없어요' };
@@ -1422,17 +1424,20 @@ function faceLearn_(p) {
     const i = names.indexOf(name);
     if (i < 0) return { ok: false, error: '등록된 얼굴이 없어요' };
     let list; try { list = JSON.parse(String(sh.getRange(i + 2, 3).getValue())); } catch (_) { list = []; }
-    const x = d.map(v => Math.round(v * 10000) / 10000);
-    const near = Math.min.apply(null, list.map(y => faceDist_(x, y)));
-    // 본인이 확실할 때만 (다른 사람 얼굴이 섞이지 않게), 이미 비슷한 게 있으면 더하지 않음
-    if (!(near < 0.42)) return { ok: true, skipped: 'far' };
-    if (near < 0.08) return { ok: true, skipped: 'same' }; // 거의 똑같은 얼굴은 더해도 의미 없음
-    list.push(x);
+    const added = [];
+    arr.forEach(d => {
+      const x = d.map(v => Math.round(v * 10000) / 10000);
+      const near = Math.min.apply(null, list.map(y => faceDist_(x, y)));
+      // 본인이 확실할 때만 (다른 사람 얼굴이 섞이지 않게), 거의 똑같은 얼굴은 더해도 의미 없음
+      if (!(near < far) || near < 0.08) return;
+      list.push(x); added.push(x);
+    });
+    if (!added.length) return { ok: true, skipped: 'far-or-same' };
     if (list.length > FACE_MAX) list.splice(FACE_BASE, list.length - FACE_MAX);
     sh.getRange(i + 2, 3).setValue(JSON.stringify(list));
     const ver = String(Date.now());
     PropertiesService.getScriptProperties().setProperty('FACE_VER', ver);
-    return { ok: true, learned: true, n: list.length, ver: ver };
+    return { ok: true, learned: true, n: list.length, ver: ver, added: added };
   } finally {
     lock.releaseLock();
   }

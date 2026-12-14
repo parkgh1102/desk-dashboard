@@ -1538,14 +1538,47 @@ function detect(v){
 }
 // 인증에 성공한 얼굴을 서버에 보내 조금씩 학습 (10분에 한 번, 비슷한 얼굴은 서버가 건너뜀)
 var learnAt = {};
-function faceLearn(name, desc){
+function faceLearn(name, desc, sides){
   if (!desc || Date.now() - (learnAt[name] || 0) < 5000) return; // 인증할 때마다 학습 (같은 순간 중복만 막음)
   learnAt[name] = Date.now();
-  var x = Array.prototype.map.call(desc, function(v){ return Math.round(v * 10000) / 10000; });
-  apiPost({ action:'faceLearn', name:name, d:x }).then(function(j){
-    if (j && j.learned) { var f = faces.list.filter(function(f){ return f.name === name; })[0]; if (f) { f.d.push(x); if (f.d.length > 20) f.d.splice(5, f.d.length - 20); }
+  var r4 = function(d){ return Array.prototype.map.call(d, function(v){ return Math.round(v * 10000) / 10000; }); };
+  var body = sides && sides.length ? { action:'faceLearn', name:name, ds:[r4(desc)].concat(sides.map(r4)), side:'1' } : { action:'faceLearn', name:name, d:r4(desc) };
+  apiPost(body).then(function(j){
+    if (j && j.learned) { var f = faces.list.filter(function(f){ return f.name === name; })[0]; if (f) { (j.added || []).forEach(function(x){ f.d.push(x); }); if (f.d.length > 20) f.d.splice(5, f.d.length - 20); }
       if (j.ver) faces.ver = j.ver; store.set('att.faces', faces); } // 내가 학습한 건 다시 받지 않게
   }).catch(function(){});
+}
+// 몇 번에 한 번(5번째마다) 인증이 끝난 뒤 고개를 좌우로 돌리게 해서 옆얼굴도 학습
+var TURN_EVERY = 5;
+function turnDue(name){
+  var c = store.get('att.turn', {}) || {}; c[name] = (c[name] || 0) + 1; store.set('att.turn', c);
+  return c[name] % TURN_EVERY === 0;
+}
+function yawOf(r){
+  var P = r.landmarks.positions, nose = P[30], lx = (P[36].x + P[39].x) / 2, rx = (P[42].x + P[45].x) / 2;
+  return (nose.x - lx) / ((rx - nose.x) || 1); // 1이면 정면, 크거나 작으면 한쪽으로 돌림
+}
+function turnLearn(v, name, front, done){
+  var me1 = faces.list.filter(function(f){ return f.name === name; })[0], got = [], side0 = 0, t0 = Date.now();
+  $('#fcWrap').className = ''; fcBar(0); fcMsg('👈 고개를 살짝 왼쪽으로 돌려 주세요'); beep(660, .08);
+  (function step(){
+    if (!faceStream) return;
+    if (Date.now() - t0 > 9000) return finish(); // 못 돌려도 인증은 이미 됨
+    detect(v).then(function(r){
+      if (!faceStream) return;
+      if (r && me1) {
+        var y = yawOf(r), side = y > 1.7 ? 1 : y < 0.59 ? -1 : 0;
+        // 같은 사람인지 한 번 더 (옆얼굴이라 넓게)
+        if (side && side !== side0 && bestOf(r.descriptor, me1) < 0.58) {
+          got.push(r.descriptor); side0 = side; fcBar(got.length / 2); beep(880, .06);
+          if (got.length >= 2) return finish();
+          fcMsg('👉 이번엔 반대쪽으로 돌려 주세요');
+        }
+      }
+      faceLoop = setTimeout(step, 30);
+    }).catch(function(){ faceLoop = setTimeout(step, 300); });
+  })();
+  function finish(){ $('#fcWrap').className = 'ok'; fcBar(1); fcMsg('✅ 고마워요'); faceLearn(name, front, got); setTimeout(done, 150); }
 }
 function dist(a, b){ var s = 0; for (var i = 0; i < 128; i++) { var d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); }
 function bestOf(desc, f){ var m = 9; f.d.forEach(function(x){ m = Math.min(m, dist(desc, x)); }); return m; }
@@ -1574,7 +1607,11 @@ function faceVerify(name, ok){
           if (d < MATCH) { hits += d < STRONG ? 2 : 1; fcBar(hits / 2); fcMsg('확인 중…'); lastD = r.descriptor; }
           else { hits = 0; fcBar(0); fcMsg('다른 사람으로 보여요. 정면을 봐 주세요'); }
           if (hits >= 2 && needLive() && !alive) { fcBar(.7); fcMsg('👀 눈을 한 번 깜빡여 주세요'); }
-          else if (hits >= 2) { $('#fcWrap').className = 'ok'; fcMsg('✅ 확인됐어요'); fcBar(1); beep(990, .12); faceLearn(name, lastD); setTimeout(function(){ faceClose(); ok(); }, 80); return; }
+          else if (hits >= 2) {
+            $('#fcWrap').className = 'ok'; fcMsg('✅ 확인됐어요'); fcBar(1); beep(990, .12);
+            if (turnDue(name)) return turnLearn(v, name, lastD, function(){ faceClose(); ok(); });
+            faceLearn(name, lastD); setTimeout(function(){ faceClose(); ok(); }, 80); return;
+          }
         }
         faceLoop = setTimeout(step, 30);
       }).catch(function(){ faceLoop = setTimeout(step, 300); });
@@ -1625,7 +1662,11 @@ function faceIdentify(ok){
             hits = cand === b0.n ? hits + add : add; cand = b0.n; lastD = r.descriptor; fcBar(hits / 2); fcMsg(b0.n + '님 맞나요? 확인 중…');
           } else { hits = 0; cand = ''; fcBar(0); fcMsg('등록된 얼굴을 찾는 중… (얼굴 등록은 내 근무에서)'); }
           if (hits >= 2 && needLive() && !alive) { fcBar(.7); fcMsg('👀 ' + cand + '님, 눈을 한 번 깜빡여 주세요'); }
-          else if (hits >= 2) { $('#fcWrap').className = 'ok'; fcMsg('✅ ' + cand + '님'); fcBar(1); beep(990, .12); var n = cand; faceLearn(n, lastD); setTimeout(function(){ faceClose(); ok(n); }, 80); return; }
+          else if (hits >= 2) {
+            $('#fcWrap').className = 'ok'; fcMsg('✅ ' + cand + '님'); fcBar(1); beep(990, .12); var n = cand;
+            if (turnDue(n)) return turnLearn(v, n, lastD, function(){ faceClose(); ok(n); });
+            faceLearn(n, lastD); setTimeout(function(){ faceClose(); ok(n); }, 80); return;
+          }
         }
         faceLoop = setTimeout(step, 30);
       }).catch(function(){ faceLoop = setTimeout(step, 500); });
