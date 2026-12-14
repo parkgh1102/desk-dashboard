@@ -111,7 +111,8 @@ input,select{font:inherit;color:var(--text)}
 .stchip{border-radius:99px;padding:.5rem 1rem;font-size:1.05rem;font-weight:800;background:var(--green2);color:var(--green);white-space:nowrap}
 .stchip.field,.stchip.early{background:var(--orange2);color:var(--orange)}.stchip.out{background:var(--blue2);color:var(--blue)}
 .stchip.vac,.stchip.half{background:var(--purple2);color:var(--purple)}.stchip.none{background:rgba(255,255,255,.6);color:var(--muted)}
-.today{padding:1.1rem 1.3rem;display:flex;gap:.8rem;flex:none}
+.today{padding:1.1rem 1.3rem;display:flex;gap:.8rem;flex:none;background:linear-gradient(135deg,rgba(255,255,255,.9),rgba(220,232,255,.8))}
+.today div+div{border-left:1px solid var(--line);padding-left:.8rem}
 .today div{flex:1;min-width:0}
 .today small{display:block;font-size:.95rem;color:var(--muted);font-weight:600}
 .today b{font-size:1.6rem;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -144,8 +145,15 @@ input,select{font:inherit;color:var(--text)}
 .mg small{display:block;font-size:.85rem;color:var(--muted)}
 .mg b{font-size:1.15rem;font-weight:800;white-space:nowrap}
 .mg .warn b{color:var(--red)}
-.wk{display:flex;align-items:flex-end;gap:.5rem;height:6rem;margin-top:.9rem}
-.wk div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:.3rem;font-size:.8rem;color:var(--muted)}
+.wk{display:flex;align-items:flex-end;justify-content:center;gap:.5rem;height:7.5rem;margin-top:1rem;position:relative;border-bottom:1px solid var(--line)}
+.wk .ln{position:absolute;left:0;right:0;border-top:1px dashed rgba(47,111,228,.35);height:0;font-size:.7rem;color:var(--blue);text-align:right;line-height:1.1;pointer-events:none}
+.wk div em{font-style:normal;font-size:.78rem;font-weight:800;color:var(--text);font-variant-numeric:tabular-nums}
+.wk div{max-width:3.6rem}
+.wkx{display:flex;justify-content:center;gap:.5rem;font-size:.8rem;color:var(--muted);margin-top:.3rem}.wkx span{flex:1;max-width:3.6rem;text-align:center}
+.lv{margin-top:.9rem}
+.lv .lt{display:flex;justify-content:space-between;font-size:.9rem;color:var(--muted);font-weight:700;margin-bottom:.35rem}.lv .lt b{color:var(--text)}
+.lv .lb{height:.7rem;border-radius:99px;background:rgba(255,255,255,.7);overflow:hidden}.lv .lb i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--purple),#b597ff)}
+.wk div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:.2rem;font-size:.8rem;color:var(--muted)}
 .wk i{display:block;width:100%;border-radius:.5rem .5rem .2rem .2rem;background:var(--blue);min-height:3px}
 .wk i.ot{background:var(--orange)}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:.8rem;flex:none}
@@ -153,7 +161,16 @@ input,select{font:inherit;color:var(--text)}
 #mePriv{display:flex;flex-direction:column;gap:.9rem}
 .lockBtn{flex:none;background:var(--card2);border-radius:1.3rem;padding:1.2rem;font-size:1.35rem;font-weight:800;color:var(--blue);display:flex;flex-direction:column;align-items:center;gap:.3rem}
 .lockBtn small{font-size:.95rem;color:var(--muted);font-weight:500}
-.acts .act{min-height:9rem}
+.acts{grid-template-columns:repeat(4,1fr);gap:.6rem}
+.acts .act{grid-column:span 1;min-height:0;padding:.85rem .4rem;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:.35rem}
+.acts .act .ai{font-size:1.9rem;line-height:1}
+.acts .act b{font-size:1.15rem}
+.acts .act small{display:none}
+.acts .act.main{grid-column:1/-1;flex-direction:row;justify-content:flex-start;text-align:left;padding:1.1rem 1.4rem;gap:1.1rem;min-height:6.2rem}
+.acts .act.main .ai{font-size:2.6rem}
+.acts .act.main b{font-size:1.75rem}
+.acts .act.main small{display:block;font-size:.98rem}
+.acts .act.main::after{content:'›';margin-left:auto;font-size:2.2rem;opacity:.7}
 #meIdle{font-size:.9rem;color:var(--dim);text-align:center;flex:none;min-height:1.1rem}
 /* 모달 */
 .modal{position:fixed;inset:0;background:rgba(25,35,60,.45);display:none;align-items:center;justify-content:center;z-index:10}
@@ -980,8 +997,8 @@ function refreshMe(){
 function renderActs(d){
   var working = d === 'in' || d === 'field';
   var acts = [];
-  if (working) { acts.push(['out', 'out', '🌙', '퇴근', '지금 퇴근']); acts.push(['early', '', '🌆', '조퇴', '일찍 퇴근']); }
-  else acts.push(['in', 'in', '☀️', '출근', d === 'out' ? '다시 출근' : '지금 출근']);
+  if (working) { acts.push(['out', 'out main', '🌙', '퇴근하기', '오늘 일 끝! 누르고 PIN 또는 얼굴']); acts.push(['early', '', '🌆', '조퇴', '일찍 퇴근']); }
+  else acts.push(['in', 'in main', '☀️', d === 'out' ? '다시 출근' : '출근하기', '누르고 PIN 또는 얼굴']);
   if (d === 'field') acts.push(['back', '', '🏢', '사무실 복귀', '외근 끝내기']);
   else acts.push(['field', '', '🚗', '외근', '날짜·시간 정하기']);
   acts.push(['vac', '', '🌴', '휴가', '하루 또는 여러 날']);
@@ -1012,14 +1029,14 @@ function renderMe(){
   var cells = [['근무일', (j.days || 0) + '일'], ['연장', durS(j.otMin)], ['야간', durS(j.nightMin)], ['휴일 근무', durS(j.holMin)],
     ['지각', (j.late || 0) + '번', j.late > 0], ['조퇴', (j.early || 0) + '번', j.early > 0], ['퇴근 누락', (j.miss || 0) + '번', j.miss > 0],
     ['미출근', (j.absent || []).length + '일', (j.absent || []).length > 0]];
-  if (j.leave) cells.push(['연차 남음', (j.leave.total - j.leave.used) + '/' + j.leave.total + '일']);
   if (j.hasWage) cells.push(['추가 수당', (j.pay || 0).toLocaleString() + '원']);
   var days = (j.daily || []).slice(-7), mx = Math.max.apply(null, days.map(function(x){ return x.work || 0; }).concat([480]));
   $('#meMonth').innerHTML = '<h3>' + m + '월 근무</h3><div class="mg">' + cells.map(function(c){ return '<div class="' + (c[2] ? 'warn' : '') + '"><small>' + c[0] + '</small><b>' + esc(c[1]) + '</b></div>'; }).join('') + '</div>' +
-    (days.length ? '<div class="wk">' + days.map(function(x){
-      var h = Math.round((x.work || 0) / mx * 100);
-      return '<div><i class="' + (x.ot > 0 ? 'ot' : '') + '" style="height:' + h + '%"></i>' + esc(String(x.d).slice(8)) + '일</div>';
-    }).join('') + '</div>' : '');
+    (j.leave ? '<div class="lv"><div class="lt"><span>🌴 연차</span><span><b>' + (j.leave.total - j.leave.used) + '일</b> 남음 · ' + j.leave.used + '/' + j.leave.total + '일 씀</span></div><div class="lb"><i style="width:' + Math.min(100, Math.round(j.leave.used / Math.max(1, j.leave.total) * 100)) + '%"></i></div></div>' : '') +
+    (days.length ? '<div class="wk"><span class="ln" style="bottom:' + Math.round(480 / mx * 82) + '%">8시간</span>' + days.map(function(x){
+      var h = Math.round((x.work || 0) / mx * 82);
+      return '<div><em>' + (x.work ? (Math.round(x.work / 6) / 10) + 'h' : '') + '</em><i class="' + (x.ot > 0 ? 'ot' : '') + '" style="height:' + h + '%"></i></div>';
+    }).join('') + '</div><div class="wkx">' + days.map(function(x){ return '<span>' + (+String(x.d).slice(8)) + '일</span>'; }).join('') + '</div>' : '');
   $('#meFace').textContent = j.face ? '😀 얼굴 다시 등록' : '😀 얼굴 등록';
   show($('#meFace'), !!cfg.face);
 }
