@@ -98,6 +98,10 @@ input,select{font:inherit;color:var(--text)}
 .facePanel #fcWrap.ok{box-shadow:0 0 0 .4rem var(--green)}.facePanel #fcWrap.bad{box-shadow:0 0 0 .4rem var(--red)}
 .facePanel.scan{cursor:default}.facePanel.scan:active,.facePanel.res:active{transform:none}
 .fpBtns{display:flex;gap:.6rem;margin-top:.3rem}
+.facePanel.scan{flex:none;padding:1.1rem 0 1.2rem}
+.facePanel.scan ~ #toPin,.facePanel.scan ~ .selfBtns{display:none}
+.selfBtns{display:flex;gap:.6rem;flex:none}
+.selfBtns button{flex:1;background:none;border:1px solid rgba(255,255,255,.75);border-radius:1rem;padding:.7rem .4rem;font:inherit;font-size:1rem;font-weight:700;color:var(--muted)}
 .fpBtns button{border-radius:1rem;padding:.75rem 1.3rem;font-size:1.1rem;font-weight:800;background:var(--card2);color:var(--muted)}
 .fpBtns #fpPin{background:var(--blue);color:#fff}
 .facePanel.res .fpRing,.facePanel.res #fpTitle,.facePanel.res #fpSub{display:none}
@@ -113,7 +117,6 @@ input,select{font:inherit;color:var(--text)}
 .facePanel small{font-size:1.02rem;color:var(--muted)}
 .pinSwitch{flex:none;background:var(--card2);border-radius:1.2rem;padding:1rem;font-size:1.2rem;font-weight:800;color:var(--blue);display:flex;align-items:center;justify-content:center;gap:.6rem}
 .pinSwitch.reg{background:none;color:var(--muted);font-size:1rem;padding:.5rem;flex-direction:column;gap:.1rem}
-.pinKeep{display:block;margin:.7rem auto 0;background:none;border:none;font:inherit;font-size:1rem;font-weight:700;color:var(--blue);padding:.5rem 1rem}
 .pinSwitch small{font-size:.92rem;color:var(--muted);font-weight:500}
 .fcBtns{display:flex;gap:.8rem}
 #fcPin{background:var(--blue);color:#fff;border-radius:1.1rem;padding:1rem 1.8rem;font-size:1.3rem;font-weight:800}
@@ -438,7 +441,7 @@ input,select{font:inherit;color:var(--text)}
   <div id="pGuide"></div>
   <div class="names" id="nList"></div>
   <button type="button" class="pinSwitch tap hide" id="toFace">😀 얼굴 인증으로 돌아가기</button>
-  <button type="button" class="pinSwitch reg tap hide" id="faceReset">🔄 얼굴 · PIN 다시 등록 <small>출근한 상태에서 · PIN 확인 → 새 PIN → 얼굴 새로 찍기</small></button>
+  <div class="selfBtns hide" id="selfBtns"><button type="button" class="tap" id="btnPinChg">🔑 PIN 변경</button><button type="button" class="tap" id="btnPinReset">♻️ PIN 초기화</button></div>
   <div class="card recent" id="recent"></div>
 </div>
 
@@ -470,7 +473,6 @@ input,select{font:inherit;color:var(--text)}
     <div id="pinHint"></div>
     <div id="dots"><span></span><span></span><span></span><span></span></div>
     <div id="pad"></div>
-    <button type="button" class="pinKeep hide" id="pinKeep">지금 PIN 그대로 쓰기 →</button>
   </div>
 </div>
 
@@ -770,10 +772,10 @@ function defMode(){
   return !left && working ? 'out' : 'in';
 }
 function afterNoon(){ return new Date().getHours() >= 12; }
-var resetPick = false; // 얼굴 다시 등록할 이름 고르는 중
+var resetPick = ''; // PIN 변경('chg')·초기화('reset')할 이름 고르는 중
 var pinList = false; // 얼굴 등록된 사람이 있으면 얼굴 인증이 먼저, 이름 목록(PIN)은 선택
 function openNames(m){
-  mode = m; pinList = false; resetPick = false;
+  mode = m; pinList = false; resetPick = '';
   $('#nTitle').textContent = m === 'punch' ? '출 / 퇴근' : '내 근무';
   show($('#seg'), m === 'punch'); show($('#recent'), m === 'punch');
   setMode('auto'); tabPicked = false;
@@ -784,18 +786,20 @@ function setMode(m){
   [].forEach.call($('#seg').children, function(b){ b.classList.toggle('on', b.getAttribute('data-m') === m); });
   $('#pGuide').innerHTML = mode === 'punch' ? GUIDE[m] : '내 이름을 누르세요';
 }
-$('#toPin').onclick = function(){ pinList = true; resetPick = false; renderNames(); bump(); };
-$('#toFace').onclick = function(){ pinList = false; resetPick = false; renderNames(); bump(); };
-$('#faceReset').onclick = function(){ pinList = true; resetPick = true; renderNames(); bump(); };
+$('#toPin').onclick = function(){ pinList = true; resetPick = ''; renderNames(); bump(); };
+$('#toFace').onclick = function(){ pinList = false; resetPick = ''; renderNames(); bump(); };
+$('#btnPinChg').onclick = function(){ pinList = true; resetPick = 'chg'; renderNames(); bump(); };
+$('#btnPinReset').onclick = function(){ pinList = true; resetPick = 'reset'; renderNames(); bump(); };
 $('#seg').addEventListener('click', function(ev){ var b = ev.target.closest('[data-m]'); if (b) { tabPicked = true; setMode(b.getAttribute('data-m')); } });
 function renderNames(){
   var faceFirst = hasFaces() && !pinList;
   if (faceFirst && view === 'names' && faceState === 2) camWarm();
   show($('#faceAny'), faceFirst); show($('#toPin'), faceFirst);
   show($('#nList'), !faceFirst); show($('#pGuide'), !faceFirst); show($('#toFace'), (hasFaces() || resetPick) && pinList);
-  show($('#faceReset'), !!cfg.face && !resetPick);
+  show($('#selfBtns'), hasFaces() && !resetPick);
   $('#toFace').textContent = resetPick ? '← 돌아가기' : '😀 얼굴 인증으로 돌아가기';
-  if (resetPick) $('#pGuide').innerHTML = '🔄 <b>다시 등록할 내 이름</b>을 누르세요<br><small>출근한 사람만 할 수 있어요 · 예전 얼굴은 지우고 새로 찍어요</small>';
+  if (resetPick) $('#pGuide').innerHTML = (resetPick === 'chg' ? '🔑 <b>PIN을 바꿀 내 이름</b>을 누르세요<br><small>출근한 상태에서 · 얼굴 인증 → 지금 PIN → 새 PIN 두 번</small>'
+    : '♻️ <b>PIN을 초기화할 내 이름</b>을 누르세요<br><small>출근한 상태에서 · 얼굴 인증 → PIN이 ' + PIN_DEFAULT + '로 바뀌고 새 PIN을 정해요</small>');
   else $('#pGuide').innerHTML = mode === 'punch' ? GUIDE[pmode] : '내 이름을 누르세요';
   $('#fpTitle').textContent = '눌러서 얼굴 인증';
   $('#fpSub').textContent = mode !== 'punch' ? '카메라를 보면 내 근무 화면이 열려요' : { auto:'출근 중이면 퇴근, 아니면 출근으로 자동 기록해요', in:'얼굴을 확인하면 출근으로 기록해요', out:'얼굴을 확인하면 퇴근으로 기록해요', early:'얼굴을 확인하면 조퇴로 기록해요' }[pmode];
@@ -809,10 +813,7 @@ function renderNames(){
 $('#nList').addEventListener('click', function(ev){
   var b = ev.target.closest('[data-n]'); if (!b) return;
   var s = byName(b.getAttribute('data-n'));
-  if (resetPick) {
-    if (s.state !== 'in') { toast('출근한 상태에서만 다시 등록할 수 있어요 · 먼저 출근해 주세요'); return; }
-    return askAuth(s, { kind:'faceReset' }, true);
-  }
+  if (resetPick) return selfStart(s, resetPick);
   if (mode === 'me') return openMeLite(s.name);
   var op = opFor(s);
   askAuth(s, { kind:'punch', op:op }, true); // PIN을 골라서 온 길이라 PIN 창으로
@@ -873,14 +874,13 @@ function taskLabel(s, t){
   if (t.kind === 'unreserve') return '예약 취소';
   if (t.kind === 'faceSet') return '얼굴 등록';
   if (t.kind === 'faceDel') return '얼굴 지우기';
-  if (t.kind === 'faceReset') return '얼굴 초기화 · 다시 등록';
   if (t.kind === 'admin') return '관리자 PIN';
   return '';
 }
 function askAuth(s, t, pinOnly){
   if (!s) return;
   // 얼굴이 등록된 사람이면 얼굴 인증부터 (실패·원하면 「PIN으로」)
-  if (!pinOnly && cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel' && t.kind !== 'faceReset' && t.kind !== 'admin' && hasFace(s.name)) {
+  if (!pinOnly && cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel' && t.kind !== 'admin' && hasFace(s.name)) {
     who = s; task = t;
     faceVerify(s.name, function(){ runTask(s, t, { face:'1' }, true); });
     faceToPin = function(){ askAuth(s, t, true); };
@@ -894,41 +894,77 @@ function askAuth(s, t, pinOnly){
   hint('PIN 4자리를 입력하세요');
   $('#pad').className = '';
   // 얼굴 등록·삭제는 PIN으로만
-  show($('#authSeg'), !!cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel' && t.kind !== 'faceReset' && (t.kind !== 'admin' || adminNames.length > 0));
+  show($('#authSeg'), !!cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel' && (t.kind !== 'admin' || adminNames.length > 0));
   $('#pin').className = 'modal open';
   bumpPin();
 }
-// 다시 등록: 지금 PIN 확인 뒤 → 새 PIN 두 번 → 얼굴 찍기 → 한 번에 저장
-function pinNewAsk(s, old, step, first){
-  who = s; task = { kind:'pinNew', old:old, step:step, first:first || '' }; pin = ''; drawDots();
-  $('#pinTitle').innerHTML = '<span class="nm"><i class="pav">' + esc(s.name.charAt(0)) + '</i>' + esc(s.name) + '</span><span class="ptask">' + (step === 1 ? '새 PIN 정하기' : '새 PIN 한 번 더') + '</span>';
-  hint(step === 1 ? '새로 쓸 PIN 4자리를 넣으세요' : '확인을 위해 한 번 더 넣으세요');
-  $('#pad').className = ''; show($('#authSeg'), false); show($('#pinKeep'), step === 1);
+/* ---------- PIN 변경 · 초기화 (본인, 출근한 상태 + 얼굴 인증) ---------- */
+var PIN_DEFAULT = '1234';
+function selfStart(s, kind){
+  if (s.state !== 'in') { toast('출근한 상태에서만 할 수 있어요 · 먼저 출근해 주세요'); return; }
+  if (!hasFace(s.name)) { toast('얼굴이 등록되지 않아 할 수 없어요 · 관리자에게 말해 주세요'); return; }
+  resetPick = ''; pinList = false; render();
+  faceVerify(s.name, function(){
+    if (kind === 'chg') { // 얼굴 확인 → 지금 PIN
+      who = s; task = { kind:'pinCur' }; pin = ''; drawDots();
+      $('#pinTitle').innerHTML = '<span class="nm"><i class="pav">' + esc(s.name.charAt(0)) + '</i>' + esc(s.name) + '</span><span class="ptask">PIN 변경 · 지금 PIN</span>';
+      hint('지금 쓰는 PIN 4자리를 넣으세요'); $('#pad').className = ''; show($('#authSeg'), false);
+      $('#pin').className = 'modal open'; bumpPin(); return;
+    }
+    loading(true, 'PIN 초기화하는 중…'); // 얼굴 확인 → 1234로 초기화 → 1234 넣으면 새 PIN 정하기
+    api({ action:'pinReset', name:s.name, face:'1' }).then(function(j){
+      loading(false);
+      if (!j.ok) return showFail(j.error || '초기화하지 못했어요');
+      staffPinH(s.name, null); toast('PIN을 ' + PIN_DEFAULT + '로 초기화했어요');
+      who = s; task = { kind:'auth' }; pin = ''; drawDots();
+      $('#pinTitle').innerHTML = '<span class="nm"><i class="pav">' + esc(s.name.charAt(0)) + '</i>' + esc(s.name) + '</span><span class="ptask warn">PIN 초기화됨</span>';
+      hint('초기화된 PIN ' + PIN_DEFAULT + '를 넣어 주세요'); $('#pad').className = ''; show($('#authSeg'), false);
+      $('#pin').className = 'modal open'; bumpPin();
+    }).catch(function(){ loading(false); showFail('네트워크 오류 · 다시 해 주세요'); });
+  });
+}
+function staffPinH(name, h){ var x = byName(name); if (x) x.pinH = h; } // 바뀐 PIN은 다음 불러오기 전까지 서버가 확인
+function pinNewAsk(s, old, step, first, mode){
+  who = s; task = { kind:'pinNew', old:old, step:step, first:first || '', mode:mode }; pin = ''; drawDots();
+  $('#pinTitle').innerHTML = '<span class="nm"><i class="pav">' + esc(s.name.charAt(0)) + '</i>' + esc(s.name) + '</span><span class="ptask' + (mode === 'force' ? ' warn' : '') + '">' + (step === 1 ? '새 PIN 정하기' : '새 PIN 한 번 더') + '</span>';
+  hint(step === 2 ? '확인을 위해 한 번 더 넣으세요' : mode === 'force' ? '초기 PIN이에요 · 새로 쓸 PIN 4자리를 정해 주세요' : '새로 쓸 PIN 4자리를 넣으세요');
+  $('#pad').className = ''; show($('#authSeg'), false);
   $('#pin').className = 'modal open'; bumpPin();
 }
 function pinNewStep(p){
   var t = task, s = who;
-  if (t.step === 1) { pinNewAsk(s, t.old, 2, p); return; }
-  if (p !== t.first) { beep(220, .25); pinNewAsk(s, t.old, 1); hint('두 번 넣은 PIN이 달라요 · 처음부터 다시 넣어 주세요', true); return; }
-  resetEnroll(s, t.old, p);
-}
-$('#pinKeep').onclick = function(){ if (task && task.kind === 'pinNew') resetEnroll(who, task.old, ''); };
-function resetEnroll(s, old, np){
-  closePin(); resetPick = false; pinList = false; render();
+  if (t.step === 1) {
+    if (p === PIN_DEFAULT) { beep(220, .25); pin = ''; drawDots(); hint(PIN_DEFAULT + '는 초기화용이라 쓸 수 없어요 · 다른 번호를 넣으세요', true); return; }
+    if (p === t.old) { beep(220, .25); pin = ''; drawDots(); hint('지금 PIN과 같아요 · 다른 번호를 넣으세요', true); return; }
+    pinNewAsk(s, t.old, 2, p, t.mode); return;
+  }
+  if (p !== t.first) { beep(220, .25); pinNewAsk(s, t.old, 1, '', t.mode); hint('두 번 넣은 PIN이 달라요 · 처음부터 다시 넣어 주세요', true); return; }
+  closePin();
+  if (t.mode === 'chg') { // 변경: 바로 저장
+    loading(true, 'PIN 바꾸는 중…');
+    api({ action:'pinChange', name:s.name, face:'1', pin:t.old, newPin:p }).then(function(j){
+      loading(false);
+      if (!j.ok) return showFail(j.error || 'PIN을 바꾸지 못했어요');
+      staffPinH(s.name, null); load();
+      showResultSimple('🔑', 'PIN 변경 완료', '', '<b>' + esc(s.name) + '</b>님 새 PIN으로 바꿨어요');
+    }).catch(function(){ loading(false); showFail('네트워크 오류 · 다시 해 주세요'); });
+    return;
+  }
+  // 초기 PIN → 새 PIN 정함 → 얼굴 새로 등록 → 승인 → 홈
   loadFaceLib(function(okLib){
     if (!okLib) return showFail('카메라를 준비하지 못했어요 · 다시 해 주세요');
     faceEnroll(s.name, function(d){
-      loading(true, '다시 등록하는 중…');
-      apiPost({ action:'reset', name:s.name, pin:old, newPin:np, d:d }).then(function(j){
+      loading(true, '승인하는 중…');
+      apiPost({ action:'pinForce', name:s.name, pin:t.old, newPin:p, d:d }).then(function(j){
         loading(false);
-        if (!j.ok) return showFail(j.error || '다시 등록하지 못했어요');
-        faces.ver = ''; load();
-        showResultSimple('✅', '다시 등록 완료', '', '<b>' + esc(s.name) + '</b>님 ' + (j.pinChanged ? '새 PIN과 얼굴을' : '얼굴을') + ' 새로 등록했어요<br>다음부터 새 얼굴로 인증돼요');
+        if (!j.ok) return showFail(j.error || '승인하지 못했어요');
+        staffPinH(s.name, null); faces.ver = ''; load();
+        showResultSimple('✅', '승인 완료', '', '<b>' + esc(s.name) + '</b>님 새 PIN과 얼굴을 등록했어요<br>다음부터 새 PIN·얼굴로 인증해요');
       }).catch(function(){ loading(false); showFail('네트워크 오류 · 다시 해 주세요'); });
     }, true);
   });
 }
-function closePin(){ show($('#pinKeep'), false); $('#pin').className = 'modal'; who = null; pin = ''; clearTimeout(pinT); }
+function closePin(){ $('#pin').className = 'modal'; who = null; pin = ''; clearTimeout(pinT); }
 function bumpPin(){ clearTimeout(pinT); pinT = setTimeout(closePin, 25000); }
 function hint(t, err){ var el = $('#pinHint'); el.textContent = t; el.className = err ? 'err' : ''; }
 function drawDots(){ var ds = $('#dots').children; for (var i = 0; i < ds.length; i++) ds[i].className = i < pin.length ? 'on' : ''; }
@@ -945,6 +981,9 @@ $('#pad').addEventListener('click', function(ev){
     pinLocal(s.name, p).then(function(ok){
       if (who !== s || pin !== p) return;
       if (ok === false) return pinFail('PIN이 맞지 않아요');
+      if (t.kind === 'pinCur') return pinNewAsk(s, p, 1, '', 'chg'); // 지금 PIN 맞음 → 새 PIN
+      // 초기 PIN(1234)이면 먼저 새 PIN을 정하게 함 → 새 PIN 두 번 → 얼굴 등록 → 승인
+      if (p === PIN_DEFAULT && t.kind !== 'admin') return pinNewAsk(s, p, 1, '', 'force');
       runTask(s, t, { pin:p }, ok === true);
     });
   }
@@ -984,7 +1023,6 @@ function pinFail(msg){
 // cred: { pin } 또는 { face:'1' } · fast: 단말기에서 이미 확인됨 → 화면은 바로, 기록은 뒤에서
 var PUNCH_OPS = { auto:1, in:1, out:1 };
 function runTask(s, t, cred, fast){
-  if (t.kind === 'faceReset') return pinNewAsk(s, cred.pin, 1); // 지금 PIN 맞음(단말기 확인) → 새 PIN 단계 · 저장할 때 서버가 다시 확인
   if (fast && t.kind === 'punch' && PUNCH_OPS[t.op]) return fastPunch(s, t, cred);
   if (fast) { closePin(); cred = Object.assign({ _fast:1 }, cred); }
   var viaPin = !!cred.pin && !fast;

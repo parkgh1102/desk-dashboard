@@ -47,6 +47,8 @@ function doGet(e) {
     if (p.action === 'unreserve') return json_(unreserve_(p));
     if (p.action === 'faces') return json_(faces_());
     if (p.action === 'faceDel') return json_(faceDel_(p));
+    if (p.action === 'pinChange') return json_(pinChange_(p));
+    if (p.action === 'pinReset') return json_(pinReset_(p));
     if (p.action === 'admin') return json_(admin_(p));
     if (p.action === 'absent') return json_(absentReason_(p));
     if (p.action === 'adminData') return json_(adminData_(p));
@@ -65,7 +67,7 @@ function doPost(e) {
   try {
     if (p.action === 'faceSet') return json_(faceSet_(p));
     if (p.action === 'faceLearn') return json_(faceLearn_(p));
-    if (p.action === 'reset') return json_(selfReset_(p));
+    if (p.action === 'pinForce') return json_(pinForce_(p));
     return json_({ ok: false, error: '알 수 없는 동작' });
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
@@ -1435,37 +1437,73 @@ function faceLearn_(p) {
     lock.releaseLock();
   }
 }
-// 본인이 얼굴·PIN 다시 등록: 지금 PIN 확인 + 오늘 출근한 상태일 때만. 새 PIN(선택)과 새 얼굴로 바꿈 (예전 얼굴은 지움)
-function selfReset_(p) {
+/* ---------- PIN 변경 · 초기화 ----------
+ * 변경: 얼굴 인증 + 출근 상태 + 지금 PIN → 새 PIN
+ * 초기화: 얼굴 인증 + 출근 상태 → PIN을 1234로 (잊어버렸을 때)
+ * 1234(초기 PIN)를 넣으면 단말기가 새 PIN을 정하게 하고, 새 PIN + 새 얼굴로 한 번에 바꿈(pinForce) */
+const PIN_DEFAULT = '1234';
+function workingNow_(name) {
+  const now = new Date();
+  const st = stateOf_(recent_(800).filter(r => r.name === name && day_(r.t) === day_(now)));
+  return st === 'in' || st === 'field';
+}
+function newPinBad_(np) {
+  if (!/^\d{4}$/.test(np)) return { ok: false, error: '새 PIN은 숫자 4자리예요' };
+  if (np === PIN_DEFAULT) return { ok: false, error: PIN_DEFAULT + '는 초기화용이라 쓸 수 없어요' };
+  return null;
+}
+function setPin_(name, np) {
+  const sh = sheet_('직원'), n = sh.getLastRow();
+  const i = sh.getRange(2, 1, n - 1, 1).getValues().map(r => String(r[0]).trim()).indexOf(name);
+  if (i < 0) return false;
+  sh.getRange(i + 2, 2).setNumberFormat('@').setValue(np);
+  return true;
+}
+function faceRowsOk_(d) {
+  return Array.isArray(d) && d.length && d.length <= 8 && !d.some(x => !Array.isArray(x) || x.length !== 128 || x.some(v => typeof v !== 'number' || !isFinite(v)));
+}
+function pinChange_(p) {
   const name = String(p.name || '').trim();
+  if (String(p.face || '') !== '1') return { ok: false, error: '얼굴 인증이 필요해요' };
   const bad = checkPin_(name, p.pin);
   if (bad) return bad;
-  const now = new Date();
-  const state = stateOf_(recent_(800).filter(r => r.name === name && day_(r.t) === day_(now)));
-  if (state !== 'in' && state !== 'field') return { ok: false, error: '출근한 상태에서만 다시 등록할 수 있어요' };
-  const np = String(p.newPin || '');
-  if (np && !/^\d{4}$/.test(np)) return { ok: false, error: '새 PIN은 숫자 4자리예요' };
-  const d = p.d;
-  if (!Array.isArray(d) || !d.length || d.length > 8 || d.some(x => !Array.isArray(x) || x.length !== 128 || x.some(v => typeof v !== 'number' || !isFinite(v))))
-    return { ok: false, error: '얼굴 데이터가 올바르지 않아요' };
-  const lock = LockService.getScriptLock();
-  lock.waitLock(15000);
+  if (!workingNow_(name)) return { ok: false, error: '출근한 상태에서만 PIN을 바꿀 수 있어요' };
+  const np = String(p.newPin || ''), nb = newPinBad_(np);
+  if (nb) return nb;
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try { if (!setPin_(name, np)) return { ok: false, error: '직원 탭에 없는 이름이에요' }; } finally { lock.releaseLock(); }
+  return { ok: true, name: name };
+}
+function pinReset_(p) {
+  const name = String(p.name || '').trim();
+  if (String(p.face || '') !== '1') return { ok: false, error: '얼굴 인증이 필요해요' };
+  if (!staff_().some(s => s.name === name)) return { ok: false, error: '직원 탭에 없는 이름이에요' };
+  if (!workingNow_(name)) return { ok: false, error: '출근한 상태에서만 초기화할 수 있어요' };
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try { setPin_(name, PIN_DEFAULT); } finally { lock.releaseLock(); }
+  CacheService.getScriptCache().remove('fail_' + name);
+  return { ok: true, name: name, pin: PIN_DEFAULT };
+}
+// 초기 PIN(1234)으로 들어온 사람: 새 PIN + 새 얼굴을 한 번에 (예전 얼굴은 바뀜)
+function pinForce_(p) {
+  const name = String(p.name || '').trim();
+  if (pin_(p.pin) !== PIN_DEFAULT) return { ok: false, error: '초기 PIN이 아니에요' };
+  const bad = checkPin_(name, p.pin);
+  if (bad) return bad;
+  const np = String(p.newPin || ''), nb = newPinBad_(np);
+  if (nb) return nb;
+  if (!faceRowsOk_(p.d)) return { ok: false, error: '얼굴 데이터가 올바르지 않아요' };
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
   try {
-    if (np) {
-      const sh = sheet_('직원'), n = sh.getLastRow();
-      const names = sh.getRange(2, 1, n - 1, 1).getValues().map(r => String(r[0]).trim());
-      const i = names.indexOf(name);
-      if (i < 0) return { ok: false, error: '직원 탭에 없는 이름이에요' };
-      sh.getRange(i + 2, 2).setNumberFormat('@').setValue(np);
-    }
+    if (!setPin_(name, np)) return { ok: false, error: '직원 탭에 없는 이름이에요' };
     const fs = faceSheet_(), fn = fs.getLastRow();
     const fnames = fn < 2 ? [] : fs.getRange(2, 1, fn - 1, 1).getValues().map(r => String(r[0]).trim());
-    const row = [name, new Date(), JSON.stringify(d.map(x => x.map(v => Math.round(v * 10000) / 10000)))];
+    const row = [name, new Date(), JSON.stringify(p.d.map(x => x.map(v => Math.round(v * 10000) / 10000)))];
     const j = fnames.indexOf(name);
     if (j >= 0) fs.getRange(j + 2, 1, 1, 3).setValues([row]); else fs.appendRow(row);
     PropertiesService.getScriptProperties().setProperty('FACE_VER', String(Date.now()));
   } finally { lock.releaseLock(); }
-  return { ok: true, name: name, pinChanged: !!np, n: d.length };
+  return { ok: true, name: name };
 }
 function faceDel_(p) {
   const name = String(p.name || '').trim();
