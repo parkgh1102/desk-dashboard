@@ -85,6 +85,17 @@ input,select{font:inherit;color:var(--text)}
 .seg button.on[data-m="early"]{color:var(--orange)}
 #pGuide{text-align:center;font-size:1.15rem;color:var(--muted);flex:none}
 #pGuide b{color:var(--text)}
+.facePanel{flex:1;min-height:14rem;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.8rem;background:rgba(255,255,255,.5);border:1px solid rgba(255,255,255,.75);border-radius:1.6rem;box-shadow:0 6px 24px rgba(60,90,150,.08)}
+.fpRing{width:9.5rem;height:9.5rem;border-radius:50%;background:radial-gradient(circle,rgba(47,111,228,.16),rgba(47,111,228,.06) 70%);display:flex;align-items:center;justify-content:center;position:relative}
+.fpRing::after{content:'';position:absolute;inset:-.6rem;border-radius:50%;border:2px solid rgba(47,111,228,.25);animation:fpPulse 2.2s ease-out infinite}
+@keyframes fpPulse{0%{transform:scale(.85);opacity:1}100%{transform:scale(1.25);opacity:0}}
+.fpIc{width:4.6rem;height:4.6rem;color:var(--blue)}
+.facePanel b{font-size:1.6rem;font-weight:800;color:var(--text)}
+.facePanel small{font-size:1.02rem;color:var(--muted)}
+.pinSwitch{flex:none;background:var(--card2);border-radius:1.2rem;padding:1rem;font-size:1.2rem;font-weight:800;color:var(--blue);display:flex;align-items:center;justify-content:center;gap:.6rem}
+.pinSwitch small{font-size:.92rem;color:var(--muted);font-weight:500}
+.fcBtns{display:flex;gap:.8rem}
+#fcPin{background:var(--blue);color:#fff;border-radius:1.1rem;padding:1rem 1.8rem;font-size:1.3rem;font-weight:800}
 .faceBig{flex:none;display:flex;align-items:center;justify-content:center;gap:.8rem;background:var(--blue);color:#fff;border-radius:1.3rem;padding:1.1rem;font-size:1.45rem;font-weight:800;box-shadow:0 6px 18px rgba(47,111,228,.3)}
 .names{flex:1;min-height:0;overflow-y:auto;display:grid;grid-template-columns:1fr 1fr;gap:.8rem;align-content:start;padding:.1rem}
 .nb{background:var(--card);border:2px solid rgba(255,255,255,.7);border-radius:1.2rem;padding:1rem 1.1rem 1rem 5rem;text-align:left;min-height:5.8rem;display:flex;flex-direction:column;justify-content:center;gap:.3rem;min-width:0;position:relative;box-shadow:0 3px 12px rgba(60,90,150,.06)}
@@ -385,9 +396,14 @@ input,select{font:inherit;color:var(--text)}
     <button type="button" data-m="out">🌙 퇴근</button>
     <button type="button" data-m="early">🌆 조퇴</button>
   </div>
-  <button type="button" class="faceBig tap hide" id="faceAny">😀 얼굴로 출근 · 퇴근</button>
+  <button type="button" class="facePanel tap hide" id="faceAny">
+    <span class="fpRing"><span class="fpIc"><svg viewBox="0 0 48 48" width="100%" height="100%" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"><path d="M6 16V10a4 4 0 0 1 4-4h6M32 6h6a4 4 0 0 1 4 4v6M42 32v6a4 4 0 0 1-4 4h-6M16 42h-6a4 4 0 0 1-4-4v-6"/><path d="M18 19v3M30 19v3M24 21v7h-2M18 33c3.5 3 8.5 3 12 0"/></svg></span></span>
+    <b id="fpTitle">눌러서 얼굴 인증</b><small id="fpSub">카메라를 보면 누군지 찾아서 바로 기록해요</small>
+  </button>
+  <button type="button" class="pinSwitch tap hide" id="toPin">🔢 PIN으로 하기 <small>이름 고르고 비밀번호</small></button>
   <div id="pGuide"></div>
   <div class="names" id="nList"></div>
+  <button type="button" class="pinSwitch tap hide" id="toFace">😀 얼굴 인증으로 돌아가기</button>
   <div class="card recent" id="recent"></div>
 </div>
 
@@ -465,7 +481,7 @@ input,select{font:inherit;color:var(--text)}
   <div id="fcWrap"><video id="fcVid" playsinline muted autoplay></video></div>
   <div id="fcBar"><i></i></div>
   <div id="fcMsg"></div>
-  <button type="button" id="fcCancel">취소</button>
+  <div class="fcBtns"><button type="button" id="fcPin" class="hide">🔢 PIN으로</button><button type="button" id="fcCancel">취소</button></div>
 </div>
 
 <div class="modal" id="loading"><div class="sheet" id="loadMsg">불러오는 중…</div></div>
@@ -689,8 +705,9 @@ function defMode(){
   return !left && working ? 'out' : 'in';
 }
 function afterNoon(){ return new Date().getHours() >= 12; }
+var pinList = false; // 얼굴 등록된 사람이 있으면 얼굴 인증이 먼저, 이름 목록(PIN)은 선택
 function openNames(m){
-  mode = m;
+  mode = m; pinList = false;
   $('#nTitle').textContent = m === 'punch' ? '출 / 퇴근' : '내 근무';
   show($('#seg'), m === 'punch'); show($('#recent'), m === 'punch');
   setMode(defMode()); tabPicked = false;
@@ -701,9 +718,15 @@ function setMode(m){
   [].forEach.call($('#seg').children, function(b){ b.classList.toggle('on', b.getAttribute('data-m') === m); });
   $('#pGuide').innerHTML = mode === 'punch' ? GUIDE[m] : '내 이름을 누르세요';
 }
+$('#toPin').onclick = function(){ pinList = true; renderNames(); bump(); };
+$('#toFace').onclick = function(){ pinList = false; renderNames(); bump(); };
 $('#seg').addEventListener('click', function(ev){ var b = ev.target.closest('[data-m]'); if (b) { tabPicked = true; setMode(b.getAttribute('data-m')); } });
 function renderNames(){
-  show($('#faceAny'), hasFaces() && mode === 'punch');
+  var faceFirst = hasFaces() && !pinList;
+  show($('#faceAny'), faceFirst); show($('#toPin'), faceFirst);
+  show($('#nList'), !faceFirst); show($('#pGuide'), !faceFirst); show($('#toFace'), hasFaces() && pinList);
+  $('#fpTitle').textContent = '눌러서 얼굴 인증';
+  $('#fpSub').textContent = mode === 'punch' ? '카메라를 보면 누군지 찾아서 바로 출근·퇴근해요' : '카메라를 보면 내 근무 화면이 열려요';
   $('#nList').innerHTML = staff.length ? staff.map(function(s){
     return '<button type="button" class="nb tap ' + (s.detail || s.state) + '" data-n="' + esc(s.name) + '"><i class="av">' + esc(s.name.charAt(0)) + '</i><b class="ell">' + esc(s.name) + (s.bdToday ? ' 🎂' : '') + '</b><small><i></i><span class="ell">' + esc(stShort(s)) + '</span></small></button>';
   }).join('') : '<div class="empty">직원이 없어요</div>';
@@ -717,7 +740,7 @@ $('#nList').addEventListener('click', function(ev){
   if (mode === 'me') return openMeLite(s.name);
   var op = tabPicked ? pmode : naturalOp(s);
   setMode(op);
-  askAuth(s, { kind:'punch', op:op });
+  askAuth(s, { kind:'punch', op:op }, true); // PIN을 골라서 온 길이라 PIN 창으로
 });
 var tabPicked = false;
 function naturalOp(s){ return s.state === 'in' ? 'out' : 'in'; }
@@ -772,8 +795,16 @@ function taskLabel(s, t){
   if (t.kind === 'admin') return '관리자 PIN';
   return '';
 }
-function askAuth(s, t){
+function askAuth(s, t, pinOnly){
   if (!s) return;
+  // 얼굴이 등록된 사람이면 얼굴 인증부터 (실패·원하면 「PIN으로」)
+  if (!pinOnly && cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel' && t.kind !== 'admin' && hasFace(s.name)) {
+    who = s; task = t;
+    faceVerify(s.name, function(){ runTask(s, t, { face:'1' }, true); });
+    faceToPin = function(){ askAuth(s, t, true); };
+    show($('#fcPin'), true);
+    return;
+  }
   who = s; task = t; pin = ''; drawDots();
   var tcls = t.kind === 'punch' ? t.op : t.kind === 'admin' ? 'admin' : t.kind === 'reserve' ? (t.params && t.params.kind) || '' : '';
   $('#pinTitle').innerHTML = '<span class="nm">' + (t.kind === 'admin' ? '🛠 ' : '<i class="pav">' + esc(s.name.charAt(0)) + '</i>') + esc(s.name) + '</span>' +
@@ -1254,12 +1285,15 @@ function faceUI(title, msg){ $('#fcTitle').textContent = title; fcMsg(msg); $('#
 function fcMsg(t){ $('#fcMsg').textContent = t || ''; }
 function fcBar(p){ $('#fcBar i').style.width = Math.round(p * 100) + '%'; }
 function faceClose(){
+  faceToPin = null; show($('#fcPin'), false);
   clearTimeout(faceLoop); faceLoop = null;
   if (faceStream) { faceStream.getTracks().forEach(function(t){ t.stop(); }); faceStream = null; }
   $('#fcVid').srcObject = null;
   show($('#face'), false);
 }
+var faceToPin = null;
 $('#fcCancel').onclick = function(){ var f = faceCancelFn; faceClose(); if (f) f(); };
+$('#fcPin').onclick = function(){ var f = faceToPin; faceClose(); if (f) f(); };
 // 카메라 켜고 준비되면 cb(video)
 function faceStart(title, cb){
   faceUI(title, faceState === 2 ? '카메라 켜는 중…' : '얼굴 인식 준비 중… (처음 한 번은 조금 걸려요)');
@@ -1310,7 +1344,7 @@ function faceVerify(name, ok){
       if (!faceStream) return;
       detect(v).then(function(r){
         if (!faceStream) return;
-        if (Date.now() - t0 > 15000) { $('#fcWrap').className = 'bad'; fcMsg('얼굴을 확인하지 못했어요. 취소하고 PIN을 쓰세요'); return; }
+        if (Date.now() - t0 > 15000) { $('#fcWrap').className = 'bad'; fcMsg('얼굴을 확인하지 못했어요. 「PIN으로」를 누르세요'); return; }
         if (!r) { fcMsg('얼굴이 화면 가운데 오도록 해 주세요'); hits = 0; }
         else {
           var d = bestOf(r.descriptor, me1);
