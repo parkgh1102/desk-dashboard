@@ -83,6 +83,7 @@ input,select{font:inherit;color:var(--text)}
 .seg button.on[data-m="out"]{color:var(--purple)}
 .seg button.on[data-m="in"]{color:var(--green)}
 .seg button.on[data-m="early"]{color:var(--orange)}
+#seg{grid-template-columns:repeat(4,1fr)}#seg button{font-size:1.2rem}
 #pGuide{text-align:center;font-size:1.15rem;color:var(--muted);flex:none}
 #pGuide b{color:var(--text)}
 .facePanel{flex:1;min-height:14rem;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.8rem;background:rgba(255,255,255,.5);border:1px solid rgba(255,255,255,.75);border-radius:1.6rem;box-shadow:0 6px 24px rgba(60,90,150,.08)}
@@ -410,7 +411,8 @@ input,select{font:inherit;color:var(--text)}
 <div class="scr hide" id="names">
   <div class="bar"><button type="button" class="back tap" data-home>← 홈</button><h2 id="nTitle" class="ell">출 / 퇴근</h2><span class="clk" id="nClock"></span></div>
   <div class="seg" id="seg">
-    <button type="button" data-m="in" class="on">☀️ 출근</button>
+    <button type="button" data-m="auto" class="on">🔄 자동</button>
+    <button type="button" data-m="in">☀️ 출근</button>
     <button type="button" data-m="out">🌙 퇴근</button>
     <button type="button" data-m="early">🌆 조퇴</button>
   </div>
@@ -717,7 +719,9 @@ function byName(n){ return staff.filter(function(s){ return s.name === n; })[0] 
 
 /* ---------- 이름 고르기 ---------- */
 var mode = 'punch', pmode = 'in', workStart = 540, workEnd = 1080, adminLock = false, adminCred = {}, adminNames = [];
-var GUIDE = { in:'이름을 누르면 출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>', out:'이름을 누르면 출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>', early:'이름을 누르면 <b>조퇴</b>로 기록해요' };
+var GUIDE = { auto:'출근 중인 사람은 <b>퇴근</b>, 아니면 <b>출근</b>으로 자동 기록', in:'<b>출근</b>으로 기록해요', out:'<b>퇴근</b>으로 기록해요', early:'<b>조퇴</b>로 기록해요' };
+// 탭에 따라 할 일: 자동이면 상태 보고, 출근·퇴근·조퇴를 골랐으면 그대로
+function opFor(s){ return pmode === 'auto' ? naturalOp(s) : pmode; }
 // 기본 탭: 근무 시간 절반 전엔 출근, 그 뒤엔 퇴근
 // 기본 탭: 아직 출근 안 한 사람이 있으면 출근, 출근할 사람이 모두 근무 중이면 퇴근 (이름을 누르면 그 사람 상태대로 다시 바뀜)
 function defMode(){
@@ -730,11 +734,11 @@ function openNames(m){
   mode = m; pinList = false;
   $('#nTitle').textContent = m === 'punch' ? '출 / 퇴근' : '내 근무';
   show($('#seg'), m === 'punch'); show($('#recent'), m === 'punch');
-  setMode(defMode()); tabPicked = false;
+  setMode('auto'); tabPicked = false;
   go('names'); renderNames();
 }
 function setMode(m){
-  pmode = m;
+  pmode = m; if (view === 'names' && $('#fpSub') && !$('#faceAny').classList.contains('scan')) setTimeout(renderNames, 0);
   [].forEach.call($('#seg').children, function(b){ b.classList.toggle('on', b.getAttribute('data-m') === m); });
   $('#pGuide').innerHTML = mode === 'punch' ? GUIDE[m] : '내 이름을 누르세요';
 }
@@ -746,7 +750,7 @@ function renderNames(){
   show($('#faceAny'), faceFirst); show($('#toPin'), faceFirst);
   show($('#nList'), !faceFirst); show($('#pGuide'), !faceFirst); show($('#toFace'), hasFaces() && pinList);
   $('#fpTitle').textContent = '눌러서 얼굴 인증';
-  $('#fpSub').textContent = mode === 'punch' ? '카메라를 보면 누군지 찾아서 바로 출근·퇴근해요' : '카메라를 보면 내 근무 화면이 열려요';
+  $('#fpSub').textContent = mode !== 'punch' ? '카메라를 보면 내 근무 화면이 열려요' : { auto:'출근 중이면 퇴근, 아니면 출근으로 자동 기록해요', in:'얼굴을 확인하면 출근으로 기록해요', out:'얼굴을 확인하면 퇴근으로 기록해요', early:'얼굴을 확인하면 조퇴로 기록해요' }[pmode];
   $('#nList').innerHTML = staff.length ? staff.map(function(s){
     return '<button type="button" class="nb tap ' + (s.detail || s.state) + '" data-n="' + esc(s.name) + '"><i class="av">' + esc(s.name.charAt(0)) + '</i><b class="ell">' + esc(s.name) + (s.bdToday ? ' 🎂' : '') + '</b><small><i></i><span class="ell">' + esc(stShort(s)) + '</span></small></button>';
   }).join('') : '<div class="empty">직원이 없어요</div>';
@@ -758,8 +762,7 @@ $('#nList').addEventListener('click', function(ev){
   var b = ev.target.closest('[data-n]'); if (!b) return;
   var s = byName(b.getAttribute('data-n'));
   if (mode === 'me') return openMeLite(s.name);
-  var op = tabPicked ? pmode : naturalOp(s);
-  setMode(op);
+  var op = opFor(s);
   askAuth(s, { kind:'punch', op:op }, true); // PIN을 골라서 온 길이라 PIN 창으로
 });
 var tabPicked = false;
@@ -770,12 +773,13 @@ $('#faceAny').onclick = function(){
   var pn = $('#faceAny'); if (pn.classList.contains('scan') || pn.classList.contains('res') || !faces.list.length) { if (!faces.list.length) toast('등록된 얼굴이 없어요'); return; }
   faceInline = true; inlineRes = true; bump();
   faceIdentify(function(name){
-    var s0 = byName(name); if (mode === 'me' || s0.state === 'out') inlineRes = false; // 내 화면 열기·다시 출근 묻기는 원래대로
-    var s = byName(name);
+    var s = byName(name), op = opFor(s);
+    // 내 화면 열기 · 다시 출근 묻기 · 이미 출근 · 조퇴는 결과 창으로
+    if (mode === 'me' || (pmode === 'auto' && s.state === 'out') || (op === 'in' && s.state === 'in') || op === 'early') inlineRes = false;
     if (mode === 'me') openMeLite(s.name);
-    // 오늘 이미 퇴근(조퇴)한 사람은 자동으로 다시 출근시키지 않고 물어봄
-    else if (s.state === 'out') chooseAfterFace(s);
-    else runTask(s, { kind:'punch', op:naturalOp(s), face:true }, { face:'1' }, true);
+    // 자동일 때 오늘 이미 퇴근(조퇴)한 사람은 자동으로 다시 출근시키지 않고 물어봄
+    else if (pmode === 'auto' && s.state === 'out') chooseAfterFace(s);
+    else runTask(s, { kind:'punch', op:op, face:true }, { face:'1' }, true);
   });
 };
 // 얼굴로 누구인지 확인한 뒤: 출근 / 퇴근 중 고르기 (지금 상태에 맞는 쪽이 기본)
