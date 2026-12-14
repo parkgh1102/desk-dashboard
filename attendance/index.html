@@ -745,6 +745,7 @@ $('#nList').addEventListener('click', function(ev){
 var tabPicked = false;
 function naturalOp(s){ return s.state === 'in' ? 'out' : 'in'; }
 $('#faceAny').onclick = function(){
+  setTimeout(function(){ faceToPin = function(){ pinList = true; renderNames(); }; show($('#fcPin'), true); }, 0); // 얼굴 화면에서 「PIN으로」 → 이름 고르기
   faceIdentify(function(name){
     var s = byName(name);
     if (mode === 'me') openMeLite(s.name);
