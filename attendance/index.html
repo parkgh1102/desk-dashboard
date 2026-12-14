@@ -1396,11 +1396,11 @@ function loadFaceLib(cb){
 // 첫 계산 때 생기는 긴 멈춤(그래픽 준비)을 미리 끝내 두기
 function warmFace(fa){
   try {
-    var c = document.createElement('canvas'); c.width = 160; c.height = 160;
-    var g = c.getContext('2d'); g.fillStyle = '#888'; g.fillRect(0, 0, 160, 160);
+    var c = document.createElement('canvas'); c.width = 224; c.height = 224;
+    var g = c.getContext('2d'); g.fillStyle = '#888'; g.fillRect(0, 0, 224, 224);
     var c2 = document.createElement('canvas'); c2.width = 150; c2.height = 150; c2.getContext('2d').drawImage(c, 0, 0, 150, 150);
     return Promise.all([
-      fa.detectAllFaces(c, new fa.TinyFaceDetectorOptions({ inputSize:160 })),
+      fa.detectAllFaces(c, new fa.TinyFaceDetectorOptions({ inputSize:224 })),
       fa.nets.faceLandmark68TinyNet.detectLandmarks(c2),
       fa.nets.faceRecognitionNet.computeFaceDescriptor(c2)
     ]).catch(function(){});
@@ -1488,7 +1488,7 @@ function detectLite(v){
 }
 function detect(v){
   var fa = window.faceapi;
-  DET_OPT = DET_OPT || new fa.TinyFaceDetectorOptions({ inputSize:160, scoreThreshold:0.5 }); // 얼굴이 가까워서 160으로 충분 (더 빠름)
+  DET_OPT = DET_OPT || new fa.TinyFaceDetectorOptions({ inputSize:224, scoreThreshold:0.5 }); // 160은 조금 떨어진 얼굴을 못 찾음
   return fa.detectSingleFace(v, DET_OPT).withFaceLandmarks(true).withFaceDescriptor();
 }
 // 인증에 성공한 얼굴을 서버에 보내 조금씩 학습 (10분에 한 번, 비슷한 얼굴은 서버가 건너뜀)
