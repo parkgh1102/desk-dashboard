@@ -1410,8 +1410,6 @@ function faceLearn_(p) {
   const name = String(p.name || '').trim();
   const d = p.d;
   if (!Array.isArray(d) || d.length !== 128 || d.some(v => typeof v !== 'number' || !isFinite(v))) return { ok: false, error: '얼굴 데이터가 올바르지 않아요' };
-  const cache = CacheService.getScriptCache();
-  if (cache.get('learn_' + name)) return { ok: true, skipped: 'wait' }; // 한 사람당 10분에 한 번
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) return { ok: true, skipped: 'busy' };
   try {
@@ -1425,13 +1423,13 @@ function faceLearn_(p) {
     const near = Math.min.apply(null, list.map(y => faceDist_(x, y)));
     // 본인이 확실할 때만 (다른 사람 얼굴이 섞이지 않게), 이미 비슷한 게 있으면 더하지 않음
     if (!(near < 0.42)) return { ok: true, skipped: 'far' };
-    if (near < 0.12) return { ok: true, skipped: 'same' };
+    if (near < 0.08) return { ok: true, skipped: 'same' }; // 거의 똑같은 얼굴은 더해도 의미 없음
     list.push(x);
     if (list.length > FACE_MAX) list.splice(FACE_BASE, list.length - FACE_MAX);
     sh.getRange(i + 2, 3).setValue(JSON.stringify(list));
-    PropertiesService.getScriptProperties().setProperty('FACE_VER', String(Date.now()));
-    cache.put('learn_' + name, '1', 600);
-    return { ok: true, learned: true, n: list.length };
+    const ver = String(Date.now());
+    PropertiesService.getScriptProperties().setProperty('FACE_VER', ver);
+    return { ok: true, learned: true, n: list.length, ver: ver };
   } finally {
     lock.releaseLock();
   }

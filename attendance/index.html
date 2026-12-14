@@ -112,6 +112,7 @@ input,select{font:inherit;color:var(--text)}
 .facePanel b{font-size:1.6rem;font-weight:800;color:var(--text)}
 .facePanel small{font-size:1.02rem;color:var(--muted)}
 .pinSwitch{flex:none;background:var(--card2);border-radius:1.2rem;padding:1rem;font-size:1.2rem;font-weight:800;color:var(--blue);display:flex;align-items:center;justify-content:center;gap:.6rem}
+.pinSwitch.reg{background:none;color:var(--muted);font-size:1rem;padding:.5rem;flex-direction:column;gap:.1rem}
 .pinSwitch small{font-size:.92rem;color:var(--muted);font-weight:500}
 .fcBtns{display:flex;gap:.8rem}
 #fcPin{background:var(--blue);color:#fff;border-radius:1.1rem;padding:1rem 1.8rem;font-size:1.3rem;font-weight:800}
@@ -435,6 +436,7 @@ input,select{font:inherit;color:var(--text)}
   <div id="pGuide"></div>
   <div class="names" id="nList"></div>
   <button type="button" class="pinSwitch tap hide" id="toFace">😀 얼굴 인증으로 돌아가기</button>
+  <button type="button" class="pinSwitch reg tap hide" id="faceReset">🔄 얼굴 다시 등록 <small>비밀번호 확인 → 초기화 → 새로 찍기</small></button>
   <div class="card recent" id="recent"></div>
 </div>
 
@@ -766,9 +768,10 @@ function defMode(){
   return !left && working ? 'out' : 'in';
 }
 function afterNoon(){ return new Date().getHours() >= 12; }
+var resetPick = false; // 얼굴 다시 등록할 이름 고르는 중
 var pinList = false; // 얼굴 등록된 사람이 있으면 얼굴 인증이 먼저, 이름 목록(PIN)은 선택
 function openNames(m){
-  mode = m; pinList = false;
+  mode = m; pinList = false; resetPick = false;
   $('#nTitle').textContent = m === 'punch' ? '출 / 퇴근' : '내 근무';
   show($('#seg'), m === 'punch'); show($('#recent'), m === 'punch');
   setMode('auto'); tabPicked = false;
@@ -779,13 +782,18 @@ function setMode(m){
   [].forEach.call($('#seg').children, function(b){ b.classList.toggle('on', b.getAttribute('data-m') === m); });
   $('#pGuide').innerHTML = mode === 'punch' ? GUIDE[m] : '내 이름을 누르세요';
 }
-$('#toPin').onclick = function(){ pinList = true; renderNames(); bump(); };
-$('#toFace').onclick = function(){ pinList = false; renderNames(); bump(); };
+$('#toPin').onclick = function(){ pinList = true; resetPick = false; renderNames(); bump(); };
+$('#toFace').onclick = function(){ pinList = false; resetPick = false; renderNames(); bump(); };
+$('#faceReset').onclick = function(){ pinList = true; resetPick = true; renderNames(); bump(); };
 $('#seg').addEventListener('click', function(ev){ var b = ev.target.closest('[data-m]'); if (b) { tabPicked = true; setMode(b.getAttribute('data-m')); } });
 function renderNames(){
   var faceFirst = hasFaces() && !pinList;
   show($('#faceAny'), faceFirst); show($('#toPin'), faceFirst);
-  show($('#nList'), !faceFirst); show($('#pGuide'), !faceFirst); show($('#toFace'), hasFaces() && pinList);
+  show($('#nList'), !faceFirst); show($('#pGuide'), !faceFirst); show($('#toFace'), (hasFaces() || resetPick) && pinList);
+  show($('#faceReset'), !!cfg.face && !resetPick);
+  $('#toFace').textContent = resetPick ? '← 돌아가기' : '😀 얼굴 인증으로 돌아가기';
+  if (resetPick) $('#pGuide').innerHTML = '🔄 <b>얼굴을 다시 등록할 내 이름</b>을 누르세요<br><small>비밀번호를 넣으면 예전 얼굴은 지우고 새로 찍어요</small>';
+  else $('#pGuide').innerHTML = mode === 'punch' ? GUIDE[pmode] : '내 이름을 누르세요';
   $('#fpTitle').textContent = '눌러서 얼굴 인증';
   $('#fpSub').textContent = mode !== 'punch' ? '카메라를 보면 내 근무 화면이 열려요' : { auto:'출근 중이면 퇴근, 아니면 출근으로 자동 기록해요', in:'얼굴을 확인하면 출근으로 기록해요', out:'얼굴을 확인하면 퇴근으로 기록해요', early:'얼굴을 확인하면 조퇴로 기록해요' }[pmode];
   $('#nList').innerHTML = staff.length ? staff.map(function(s){
@@ -798,6 +806,7 @@ function renderNames(){
 $('#nList').addEventListener('click', function(ev){
   var b = ev.target.closest('[data-n]'); if (!b) return;
   var s = byName(b.getAttribute('data-n'));
+  if (resetPick) return askAuth(s, { kind:'faceReset' }, true);
   if (mode === 'me') return openMeLite(s.name);
   var op = opFor(s);
   askAuth(s, { kind:'punch', op:op }, true); // PIN을 골라서 온 길이라 PIN 창으로
@@ -858,13 +867,14 @@ function taskLabel(s, t){
   if (t.kind === 'unreserve') return '예약 취소';
   if (t.kind === 'faceSet') return '얼굴 등록';
   if (t.kind === 'faceDel') return '얼굴 지우기';
+  if (t.kind === 'faceReset') return '얼굴 초기화 · 다시 등록';
   if (t.kind === 'admin') return '관리자 PIN';
   return '';
 }
 function askAuth(s, t, pinOnly){
   if (!s) return;
   // 얼굴이 등록된 사람이면 얼굴 인증부터 (실패·원하면 「PIN으로」)
-  if (!pinOnly && cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel' && t.kind !== 'admin' && hasFace(s.name)) {
+  if (!pinOnly && cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel' && t.kind !== 'faceReset' && t.kind !== 'admin' && hasFace(s.name)) {
     who = s; task = t;
     faceVerify(s.name, function(){ runTask(s, t, { face:'1' }, true); });
     faceToPin = function(){ askAuth(s, t, true); };
@@ -878,7 +888,7 @@ function askAuth(s, t, pinOnly){
   hint('PIN 4자리를 입력하세요');
   $('#pad').className = '';
   // 얼굴 등록·삭제는 PIN으로만
-  show($('#authSeg'), !!cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel' && (t.kind !== 'admin' || adminNames.length > 0));
+  show($('#authSeg'), !!cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel' && t.kind !== 'faceReset' && (t.kind !== 'admin' || adminNames.length > 0));
   $('#pin').className = 'modal open';
   bumpPin();
 }
@@ -949,7 +959,7 @@ function runTask(s, t, cred, fast){
   else if (t.kind === 'reserve') p = api(Object.assign({ action:'reserve' }, t.params, base));
   else if (t.kind === 'unreserve') p = api(Object.assign({ action:'unreserve', id:t.id }, base));
   else if (t.kind === 'faceSet') p = apiPost(Object.assign({ action:'faceSet', d:t.d }, base));
-  else if (t.kind === 'faceDel') p = api(Object.assign({ action:'faceDel' }, base));
+  else if (t.kind === 'faceDel' || t.kind === 'faceReset') p = api(Object.assign({ action:'faceDel' }, base));
   else if (t.kind === 'admin') p = api(cred.pin ? { action:'adminData', apin:cred.pin } : { action:'adminData', aface:'1', aname:cred.aname || '' });
   p.then(function(j){
     loading(false);
@@ -962,6 +972,7 @@ function runTask(s, t, cred, fast){
     if (viaPin) closePin();
     if (t.kind === 'auth') meCred = cred.pin ? { pin:cred.pin } : { face:'1' };
     if (t.kind === 'admin') adminCred = cred.pin ? { apin:cred.pin } : { aface:'1', aname:cred.aname || '' };
+    if (t.kind === 'faceReset') t.pin = cred.pin; // 새 얼굴 저장할 때 같은 비밀번호로
     afterTask(s, t, j);
   }).catch(function(){
     loading(false);
@@ -1029,6 +1040,17 @@ function afterTask(s, t, j){
   }
   if (t.kind === 'unreserve') { toast('예약을 취소했어요'); if (me) { me.resv = j.resv; renderMe(); } return; }
   if (t.kind === 'faceSet') { toast('✅ 얼굴을 등록했어요. 다음부터 얼굴로 인증할 수 있어요'); faces.ver = ''; load(); if (me) { me.face = true; renderMe(); } return; }
+  if (t.kind === 'faceReset') { // 비밀번호 맞음 → 예전 얼굴 지움 → 바로 새로 찍고 같은 비밀번호로 저장
+    closePin(); resetPick = false; pinList = false;
+    faces.list = faces.list.filter(function(f){ return f.name !== s.name; }); store.set('att.faces', faces); render();
+    var pv = t.pin; delete t.pin;
+    toast('예전 얼굴 정보를 지웠어요 · 카메라를 봐 주세요');
+    loadFaceLib(function(okLib){
+      if (!okLib) return showFail('카메라를 준비하지 못했어요 · 「얼굴 다시 등록」으로 다시 해 주세요');
+      faceEnroll(s.name, function(d){ runTask(s, { kind:'faceSet', d:d }, { pin:pv }, true); }, true);
+    });
+    return;
+  }
   if (t.kind === 'faceDel') { toast('얼굴 정보를 지웠어요'); faces.ver = ''; load(); if (me) { me.face = false; renderMe(); } return; }
 }
 
@@ -1430,11 +1452,12 @@ function detect(v){
 // 인증에 성공한 얼굴을 서버에 보내 조금씩 학습 (10분에 한 번, 비슷한 얼굴은 서버가 건너뜀)
 var learnAt = {};
 function faceLearn(name, desc){
-  if (!desc || Date.now() - (learnAt[name] || 0) < 10 * 60e3) return;
+  if (!desc || Date.now() - (learnAt[name] || 0) < 5000) return; // 인증할 때마다 학습 (같은 순간 중복만 막음)
   learnAt[name] = Date.now();
   var x = Array.prototype.map.call(desc, function(v){ return Math.round(v * 10000) / 10000; });
   apiPost({ action:'faceLearn', name:name, d:x }).then(function(j){
-    if (j && j.learned) { var f = faces.list.filter(function(f){ return f.name === name; })[0]; if (f) { f.d.push(x); if (f.d.length > 20) f.d.splice(5, f.d.length - 20); store.set('att.faces', faces); } }
+    if (j && j.learned) { var f = faces.list.filter(function(f){ return f.name === name; })[0]; if (f) { f.d.push(x); if (f.d.length > 20) f.d.splice(5, f.d.length - 20); }
+      if (j.ver) faces.ver = j.ver; store.set('att.faces', faces); } // 내가 학습한 건 다시 받지 않게
   }).catch(function(){});
 }
 function dist(a, b){ var s = 0; for (var i = 0; i < 128; i++) { var d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); }
@@ -1523,7 +1546,7 @@ function faceIdentify(ok){
   });
 }
 // 등록 — 특징값 5개 모으기
-function faceEnroll(name, ok){
+function faceEnroll(name, ok, auto){
   faceStart(name + '님 얼굴 등록', function(v){
     var got = [], tips = ['정면을 봐 주세요', '고개를 살짝 왼쪽으로', '고개를 살짝 오른쪽으로', '살짝 위를 보세요', '다시 정면'], t0 = Date.now();
     (function step(){
@@ -1533,7 +1556,7 @@ function faceEnroll(name, ok){
         if (Date.now() - t0 > 40000) { $('#fcWrap').className = 'bad'; fcMsg('얼굴을 충분히 찍지 못했어요. 밝은 곳에서 다시 해 주세요'); return; }
         if (r && r.detection.score > 0.6) {
           got.push(Array.prototype.slice.call(r.descriptor)); fcBar(got.length / 5);
-          if (got.length >= 5) { $('#fcWrap').className = 'ok'; fcMsg('✅ 다 찍었어요. PIN으로 확인하면 저장돼요'); beep(990, .12); setTimeout(function(){ faceClose(); ok(got); }, 700); return; }
+          if (got.length >= 5) { $('#fcWrap').className = 'ok'; fcMsg(auto ? '✅ 다 찍었어요. 저장하는 중…' : '✅ 다 찍었어요. PIN으로 확인하면 저장돼요'); beep(990, .12); setTimeout(function(){ faceClose(); ok(got); }, 700); return; }
           fcMsg(tips[got.length]);
           faceLoop = setTimeout(step, 700); return;
         }
