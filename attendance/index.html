@@ -540,7 +540,7 @@ function tick(){
   var d = new Date();
   $('#hTime').innerHTML = pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + '<small>:' + pad2(d.getSeconds()) + '</small>';
   var hh = d.getHours();
-  $('#hDate').textContent = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + DAYS.charAt(d.getDay()) + '요일 · ' + (hh < 5 ? '늦은 밤' : hh < 11 ? '좋은 아침 ☀️' : hh < 14 ? '맛점하세요' : hh < 18 ? '오후도 힘내요' : '수고했어요 🌙');
+  $('#hDate').textContent = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + DAYS.charAt(d.getDay()) + '요일';
   $('#nClock').textContent = pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
   nightCheck(d);
 }
