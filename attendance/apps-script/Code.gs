@@ -336,7 +336,8 @@ function recent_(limit) {
   return sh.getRange(from, 1, n - from + 1, 5).getValues()
     .map((r, i) => ({ row: from + i, r: r }))
     .filter(x => x.r[0] instanceof Date && String(x.r[1]).trim())
-    .map(x => ({ t: x.r[0], name: String(x.r[1]).trim(), type: String(x.r[2]).trim(), src: String(x.r[3] || '').trim(), note: String(x.r[4] || '').trim(), row: x.row }));
+    .map(x => ({ t: x.r[0], name: String(x.r[1]).trim(), type: String(x.r[2]).trim(), src: String(x.r[3] || '').trim(), note: String(x.r[4] || '').trim(), row: x.row }))
+    .sort((a, b) => a.t - b.t); // 관리자가 시각을 고치거나 오프라인 기록이 늦게 들어와도 시각 순서로
 }
 
 // 오늘 기록 → 상태: in(근무) | field(외근) | out(퇴근) | vac(휴가) | half(반차) | none
@@ -448,15 +449,22 @@ function punch_(p) {
   const bad = authOf_(name, p);
   if (bad) return bad;
   const op = String(p.op || 'auto');
-  const device = (String(p.device || '단말기').slice(0, 24) || '단말기') + (String(p.face || '') === '1' ? '·얼굴' : '');
+  const queued = String(p.queued || '') === '1';
+  const device = (String(p.device || '단말기').slice(0, 24) || '단말기') + (String(p.face || '') === '1' ? '·얼굴' : '') + (queued ? '·오프라인' : '');
   if (['field', 'back', 'vac', 'half', 'early', 'undo'].indexOf(op) >= 0) return admin_({ name: name, op: op === 'back' ? 'in' : op }, device);
 
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
-    const now = new Date();
+    let now = new Date();
+    if (queued) { // 인터넷이 끊겼을 때 단말기에 저장해 둔 기록: 그때 시각으로 (48시간 안, 미래 안 됨)
+      const at = new Date(+p.at);
+      if (isNaN(at) || at > new Date(now.getTime() + 120000) || now - at > 48 * 3600e3) return { ok: false, error: '저장된 기록 시각이 맞지 않아요', drop: true };
+      if (recent_(800).some(r => r.name === name && Math.abs(r.t - at) < 60000)) return { ok: true, dup: true, name: name, type: '', time: clock_(at) }; // 이미 들어감
+      now = at;
+    }
     const st = settings_();
-    const mine = recent_(800).filter(r => r.name === name && day_(r.t) === day_(now));
+    const mine = recent_(800).filter(r => r.name === name && day_(r.t) === day_(now) && r.t <= now);
     const last = mine[mine.length - 1];
     // 같은 동작을 연달아 누른 것만 중복으로 무시 (출근 직후 퇴근처럼 다른 동작은 그대로 기록)
     const want = op === 'in' ? '출근' : op === 'out' ? '퇴근' : (last && last.type === '출근' ? '퇴근' : '출근');
@@ -877,7 +885,7 @@ function sendSummaryMail_(month, partial) {
     '<p style="color:#888;font-size:12px">추가수당 = 시급 × (연장×' + rep.settings.otRate + ' + 야간×' + rep.settings.nightRate +
     ' + 휴일×' + rep.settings.hol8 + '/' + rep.settings.holOver + '). 시급이 비어 있는 직원은 수당이 0원으로 계산됩니다. 받을 주소는 설정 탭 \'요약 메일 받을 주소\'에서 바꿀 수 있어요.</p></div>';
   const mail = { to: to, subject: title, htmlBody: html, name: (st.company || '출퇴근') + ' 근태' };
-  if (!partial) { try { mail.attachments = [workPdf_(rep, st, month)]; } catch (e) { Logger.log('PDF 실패: ' + e); } }
+  if (!partial) { try { mail.attachments = [workPdf_(rep, st, month)].concat(workCsv_(rep, month)); } catch (e) { Logger.log('PDF·엑셀 실패: ' + e); } }
   MailApp.sendEmail(mail);
   return to;
 }
@@ -1241,12 +1249,14 @@ function adminData_(p) {
   const bad = adminAuth_(p);
   if (bad) return bad;
   const now = new Date(), st = settings_(), all = recent_(5000), today = day_(now);
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(p.date || '')) && p.date <= today ? String(p.date) : today; // 기록 볼 날
   const staff = staff_();
   return {
-    ok: true, hasPin: !!st.adminPin || st.adminNames.length > 0, today: today,
+    ok: true, hasPin: !!st.adminPin || st.adminNames.length > 0, today: today, day: day,
     staff: staff.map(s => {
-      const mine = all.filter(r => r.name === s.name && day_(r.t) === today);
-      return { name: s.name, state: stateOf_(mine), recs: mine.map(r => ({ type: r.type, time: clock_(r.t), note: r.note, src: r.src })) };
+      const mine = all.filter(r => r.name === s.name && day_(r.t) === day);
+      const todayRecs = day === today ? mine : all.filter(r => r.name === s.name && day_(r.t) === today);
+      return { name: s.name, state: stateOf_(todayRecs), recs: mine.map(r => ({ type: r.type, time: clock_(r.t), note: r.note, src: r.src, row: r.row, ts: r.t.getTime() })) };
     }),
     missing: missingOuts_(all, now),
     forgot: forgotOuts_(now, all),
@@ -1264,6 +1274,15 @@ function adminOp_(p) {
     const to = sendSummaryMail_(Utilities.formatDate(d, TZ, 'yyyy-MM'), false);
     const r = adminData_(p); r.result = { ok: !!to, msg: to ? '지난 달 요약·근무 확인서를 메일로 보냈어요' : '메일 받을 주소가 꺼져 있어요' }; return r;
   }
+  if (op === 'csv') { // 이번 달(또는 month=yyyy-MM) 근무 엑셀(CSV) 메일
+    const month = /^\d{4}-\d{2}$/.test(String(p.month || '')) ? String(p.month) : Utilities.formatDate(new Date(), TZ, 'yyyy-MM');
+    const to = mailRecipients_(settings_());
+    if (!to) { const r0 = adminData_(p); r0.result = { ok: false, msg: '메일 받을 주소가 꺼져 있어요' }; return r0; }
+    const rep = buildReport_(month);
+    MailApp.sendEmail({ to: to, subject: '[근태] ' + month.replace('-', '년 ') + '월 근무 엑셀', body: '사람별 근무 요약과 날짜별 출퇴근을 엑셀(CSV)로 보내요. 첨부 파일을 엑셀로 열면 돼요.', attachments: workCsv_(rep, month) });
+    const r1 = adminData_(p); r1.result = { ok: true, msg: month.slice(5) + '월 근무 엑셀을 메일로 보냈어요' }; return r1;
+  }
+  if (op === 'edit' || op === 'del') return recEdit_(p, op);
   if (['in', 'out', 'undo', 'fixout'].indexOf(op) < 0) return { ok: false, error: '알 수 없는 동작' };
   const name = String(p.name || '').trim();
   if (!staff_().some(s => s.name === name)) return { ok: false, error: '직원 탭에 없는 이름이에요' };
@@ -1282,6 +1301,64 @@ function adminOp_(p) {
   const r = adminData_(p); r.result = res;
   if (!res.ok) { r.ok = false; r.error = res.error; }
   return r;
+}
+
+// 관리자: 기록 한 줄 시각·구분 고치기(edit) 또는 지우기(del). 무엇을 바꿨는지 '수정 기록' 탭에 남김
+function editLogSheet_() { return mk_(book_(), '수정 기록', ['수정 시각', '관리자', '동작', '이름', '원래 기록', '바뀐 기록'], sh => sh.setColumnWidths(5, 2, 200)); }
+function recEdit_(p, op) {
+  const name = String(p.name || '').trim(), row = +p.row;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  let res;
+  try {
+    const sh = sheet_('기록');
+    if (!(row >= 2 && row <= sh.getLastRow())) res = { ok: false, error: '기록을 찾지 못했어요 · 화면을 새로 불러와 주세요' };
+    else {
+      const v = sh.getRange(row, 1, 1, 5).getValues()[0];
+      if (!(v[0] instanceof Date) || v[0].getTime() !== +p.ts || String(v[1]).trim() !== name) res = { ok: false, error: '그 사이 기록이 바뀌었어요 · 화면을 새로 불러와 주세요' };
+      else {
+        const before = Utilities.formatDate(v[0], TZ, 'MM/dd HH:mm') + ' ' + v[2] + (v[4] ? '(' + v[4] + ')' : '');
+        const who = String(p.aface || '') === '1' ? String(p.aname || '') + '(얼굴)' : '관리자 PIN';
+        if (op === 'del') {
+          sh.deleteRow(row);
+          editLogSheet_().appendRow([new Date(), who, '지우기', name, before, '']);
+          res = { ok: true, msg: name + ' ' + clock_(v[0]) + ' ' + v[2] + ' 기록을 지웠어요' };
+        } else {
+          const tm = String(p.time || ''), type = String(p.type || v[2]);
+          if (!/^\d{1,2}:\d{2}$/.test(tm)) res = { ok: false, error: '시각을 넣어 주세요' };
+          else if (['출근', '퇴근'].indexOf(type) < 0 && type !== v[2]) res = { ok: false, error: '출근·퇴근만 바꿀 수 있어요' };
+          else {
+            const when = Utilities.parseDate(day_(v[0]) + ' ' + tm, TZ, 'yyyy-MM-dd H:mm');
+            if (when > new Date()) res = { ok: false, error: '아직 오지 않은 시각이에요' };
+            else {
+              sh.getRange(row, 1).setValue(when);
+              if (type !== v[2]) sh.getRange(row, 3).setValue(type);
+              const after = Utilities.formatDate(when, TZ, 'MM/dd HH:mm') + ' ' + type + (v[4] ? '(' + v[4] + ')' : '');
+              editLogSheet_().appendRow([new Date(), who, '고치기', name, before, after]);
+              res = { ok: true, msg: name + ' 기록을 ' + clock_(when) + ' ' + type + '(으)로 고쳤어요' };
+            }
+          }
+        }
+      }
+    }
+  } finally { lock.releaseLock(); }
+  CacheService.getScriptCache().remove('leave_' + new Date().getFullYear());
+  const r = adminData_(p); r.result = res;
+  if (!res.ok) { r.ok = false; r.error = res.error; }
+  return r;
+}
+// 근무 엑셀(CSV, 엑셀에서 바로 열림): 사람별 요약 + 날짜별 출퇴근
+function workCsv_(rep, month) {
+  const q = v => { const t = String(v == null ? '' : v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const line = a => a.map(q).join(',');
+  const H = m => h_(m || 0);
+  const out = [line([month.replace('-', '년 ') + '월 근무 요약'])];
+  out.push(line(['이름', '근무일', '근로시간(h)', '연장(h)', '야간(h)', '휴일(h)', '추가 수당(원)', '지각(회)', '조퇴(회)', '퇴근 누락(회)', '휴가(일)', '미출근(일)']));
+  (rep.summary || []).forEach(x => out.push(line([x.name, x.days, H(x.work), H(x.ot), H(x.night), H(x.hol), Math.round(x.pay || 0), x.late, x.early, x.miss, x.vac, x.absent])));
+  out.push('');
+  out.push(line(['날짜', '요일', '이름', '출근', '퇴근', '근로(h)', '연장(h)', '야간(h)', '휴일(h)', '추가 수당(원)', '비고']));
+  (rep.detail || []).forEach(d => out.push(line([d.date, d.wd, d.name, d.in, d.out, H(d.work), H(d.ot), H(d.night), H(d.hol), Math.round(d.pay || 0), d.note])));
+  return [Utilities.newBlob('\uFEFF' + out.join('\r\n'), 'text/csv', month.replace('-', '년 ') + '월 근무.csv')];
 }
 
 /* ---------- 얼굴 인증 데이터: 얼굴 탭 (이름 | 등록 | 특징값) ----------
