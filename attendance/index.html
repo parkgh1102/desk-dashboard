@@ -90,6 +90,24 @@ input,select{font:inherit;color:var(--text)}
 .fpRing::after{content:'';position:absolute;inset:-.6rem;border-radius:50%;border:2px solid rgba(47,111,228,.25);animation:fpPulse 2.2s ease-out infinite}
 @keyframes fpPulse{0%{transform:scale(.85);opacity:1}100%{transform:scale(1.25);opacity:0}}
 .fpIc{width:4.6rem;height:4.6rem;color:var(--blue)}
+.facePanel.scan .fpRing{width:13.5rem;height:13.5rem;background:none}
+.facePanel.scan .fpRing::after{border-color:rgba(47,111,228,.4)}
+.facePanel.scan .fpIc{display:none}
+.facePanel #fcWrap{width:100%;height:100%;aspect-ratio:auto;border-radius:50%;box-shadow:0 0 0 .3rem rgba(255,255,255,.9),0 8px 30px rgba(47,111,228,.25)}
+.facePanel #fcWrap.ok{box-shadow:0 0 0 .4rem var(--green)}.facePanel #fcWrap.bad{box-shadow:0 0 0 .4rem var(--red)}
+.facePanel.scan{cursor:default}.facePanel.scan:active,.facePanel.res:active{transform:none}
+.fpBtns{display:flex;gap:.6rem;margin-top:.3rem}
+.fpBtns button{border-radius:1rem;padding:.75rem 1.3rem;font-size:1.1rem;font-weight:800;background:var(--card2);color:var(--muted)}
+.fpBtns #fpPin{background:var(--blue);color:#fff}
+.facePanel.res .fpRing,.facePanel.res #fpTitle,.facePanel.res #fpSub{display:none}
+.fpRes{display:flex;flex-direction:column;align-items:center;gap:1rem;animation:popIn .25s ease-out}
+.fpRes .rc{width:8.5rem;height:8.5rem;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:3.8rem;background:var(--blue);box-shadow:0 10px 30px rgba(47,111,228,.35);animation:rPop .45s cubic-bezier(.2,1.6,.4,1)}
+.fpRes .rc.in{background:var(--green);box-shadow:0 10px 30px rgba(31,164,99,.35)}.fpRes .rc.etc{background:var(--orange)}
+.fpRes .rn{display:flex;align-items:center;gap:.8rem}
+.fpRes .rn b{font-size:2.4rem;font-weight:800}
+.fpRes .pl{background:var(--blue);color:#fff;border-radius:99px;padding:.45rem 1.1rem;font-size:1.25rem;font-weight:800}
+.fpRes .pl.in{background:var(--green)}.fpRes .pl.etc{background:var(--orange)}
+.fpRes small{font-size:1.15rem;color:var(--muted);font-variant-numeric:tabular-nums}
 .facePanel b{font-size:1.6rem;font-weight:800;color:var(--text)}
 .facePanel small{font-size:1.02rem;color:var(--muted)}
 .pinSwitch{flex:none;background:var(--card2);border-radius:1.2rem;padding:1rem;font-size:1.2rem;font-weight:800;color:var(--blue);display:flex;align-items:center;justify-content:center;gap:.6rem}
@@ -396,10 +414,12 @@ input,select{font:inherit;color:var(--text)}
     <button type="button" data-m="out">🌙 퇴근</button>
     <button type="button" data-m="early">🌆 조퇴</button>
   </div>
-  <button type="button" class="facePanel tap hide" id="faceAny">
-    <span class="fpRing"><span class="fpIc"><svg viewBox="0 0 48 48" width="100%" height="100%" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"><path d="M6 16V10a4 4 0 0 1 4-4h6M32 6h6a4 4 0 0 1 4 4v6M42 32v6a4 4 0 0 1-4 4h-6M16 42h-6a4 4 0 0 1-4-4v-6"/><path d="M18 19v3M30 19v3M24 21v7h-2M18 33c3.5 3 8.5 3 12 0"/></svg></span></span>
+  <div class="facePanel tap hide" id="faceAny" role="button">
+    <span class="fpRing" id="fpRing"><span class="fpIc"><svg viewBox="0 0 48 48" width="100%" height="100%" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"><path d="M6 16V10a4 4 0 0 1 4-4h6M32 6h6a4 4 0 0 1 4 4v6M42 32v6a4 4 0 0 1-4 4h-6M16 42h-6a4 4 0 0 1-4-4v-6"/><path d="M18 19v3M30 19v3M24 21v7h-2M18 33c3.5 3 8.5 3 12 0"/></svg></span></span>
     <b id="fpTitle">눌러서 얼굴 인증</b><small id="fpSub">카메라를 보면 누군지 찾아서 바로 기록해요</small>
-  </button>
+    <div class="fpBtns hide" id="fpBtns"><button type="button" id="fpPin">🔢 PIN으로</button><button type="button" id="fpCancel">취소</button></div>
+    <div class="fpRes hide" id="fpRes"></div>
+  </div>
   <button type="button" class="pinSwitch tap hide" id="toPin">🔢 PIN으로 하기 <small>이름 고르고 비밀번호</small></button>
   <div id="pGuide"></div>
   <div class="names" id="nList"></div>
@@ -593,7 +613,7 @@ function go(v){
   ['home','names','me'].forEach(function(id){ var el = $('#' + id); show(el, id === v); if (id === v) { el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter'); } });
   bump();
 }
-function modalOpen(){ return ['#pin','#plan','#result','#loading','#settings','#choose','#admin'].some(function(s){ return $(s).classList.contains('open'); }) || !$('#face').classList.contains('hide'); }
+function modalOpen(){ return !!faceStream || ['#pin','#plan','#result','#loading','#settings','#choose','#admin'].some(function(s){ return $(s).classList.contains('open'); }) || !$('#face').classList.contains('hide'); }
 // 홈이 아닌 화면은 손을 안 대면 홈으로 (내 화면 60초, 이름 고르기 40초)
 function bump(){ idleLeft = view === 'me' ? 60 : 40; }
 setInterval(function(){
@@ -744,9 +764,13 @@ $('#nList').addEventListener('click', function(ev){
 });
 var tabPicked = false;
 function naturalOp(s){ return s.state === 'in' ? 'out' : 'in'; }
+$('#fpCancel').onclick = function(ev){ ev.stopPropagation(); inlineRes = false; faceClose(); };
+$('#fpPin').onclick = function(ev){ ev.stopPropagation(); inlineRes = false; faceClose(); pinList = true; renderNames(); };
 $('#faceAny').onclick = function(){
-  setTimeout(function(){ faceToPin = function(){ pinList = true; renderNames(); }; show($('#fcPin'), true); }, 0); // 얼굴 화면에서 「PIN으로」 → 이름 고르기
+  var pn = $('#faceAny'); if (pn.classList.contains('scan') || pn.classList.contains('res') || !faces.list.length) { if (!faces.list.length) toast('등록된 얼굴이 없어요'); return; }
+  faceInline = true; inlineRes = true; bump();
   faceIdentify(function(name){
+    var s0 = byName(name); if (mode === 'me' || s0.state === 'out') inlineRes = false; // 내 화면 열기·다시 출근 묻기는 원래대로
     var s = byName(name);
     if (mode === 'me') openMeLite(s.name);
     // 오늘 이미 퇴근(조퇴)한 사람은 자동으로 다시 출근시키지 않고 물어봄
@@ -932,6 +956,7 @@ function showAlreadyIn(s){
   showResult({ name:s.name, type:'출근', time:'', already:true }, 'in', view === 'me');
 }
 function showFail(msg){
+  if (inlineRes) inlineReset();
   clearInterval(resT);
   $('#result').className = 'modal open fail';
   $('#rIcon').textContent = '⚠️'; $('#rTitle').textContent = '처리하지 못했어요'; $('#rTime').textContent = '';
@@ -962,6 +987,7 @@ function afterTask(s, t, j){
 /* ---------- 결과 ---------- */
 var resT = null, resWho = null, resLeft = 0;
 function showResult(j, op, inMe){
+  if (inlineRes && j.face && view === 'names' && !j.already) return showInlineResult(j);
   var etc = j.type !== '출근' && j.type !== '퇴근';
   var inn = j.type === '출근';
   $('#result').className = 'modal open ' + (etc ? 'etc' : inn ? 'in' : 'out');
@@ -975,6 +1001,7 @@ function showResult(j, op, inMe){
   resHome = true; startResultTimer(choose ? 10 : 1); // 완료는 1초 뒤 홈으로 (출근은 홈/대시보드 고를 시간)
 }
 function fillResult(j, op){
+  if (inlineRes && $('#faceAny').classList.contains('res')) return;
   if (!$('#result').classList.contains('open') || $('#result').classList.contains('fail')) return;
   var inn = j.type === '출근';
   $('#rTitle').textContent = j.face ? j.type + '이 완료되었습니다' : j.already ? '인증 완료' : j.dup ? '이미 ' + j.type + ' 기록됨' : op === 'back' ? '사무실 복귀' : j.type + ' 완료';
@@ -1014,6 +1041,7 @@ function startResultTimer(sec){
 var resHome = true;
 function closeResult(toHome){
   clearInterval(resT); $('#result').className = 'modal';
+  if (inlineRes) inlineReset();
   if (toHome && resHome && view !== 'home') goHome();
 }
 $('#result').addEventListener('click', function(ev){ if (!ev.target.closest('#rBtns')) closeResult(true); });
@@ -1282,8 +1310,14 @@ function warmFace(fa){
     ]).catch(function(){});
   } catch (e) { return Promise.resolve(); }
 }
-function faceUI(title, msg){ $('#fcTitle').textContent = title; fcMsg(msg); $('#fcWrap').className = ''; $('#fcBar i').style.width = '0'; show($('#face'), true); }
-function fcMsg(t){ $('#fcMsg').textContent = t || ''; }
+// faceInline: 출/퇴근 화면의 큰 패널 안 동그라미에서 바로 인식 (전체 화면 대신)
+var faceInline = false, inlineRes = false, inlineT = null;
+function faceUI(title, msg){
+  $('#fcTitle').textContent = title; fcMsg(msg); $('#fcWrap').className = ''; $('#fcBar i').style.width = '0';
+  if (faceInline) { var pn = $('#faceAny'); pn.classList.add('scan'); $('#fpRing').appendChild($('#fcWrap')); $('#fpTitle').textContent = '얼굴을 동그라미에 맞춰 주세요'; show($('#fpBtns'), true); return; }
+  show($('#face'), true);
+}
+function fcMsg(t){ $('#fcMsg').textContent = t || ''; if (faceInline) $('#fpSub').textContent = t || ''; }
 function fcBar(p){ $('#fcBar i').style.width = Math.round(p * 100) + '%'; }
 function faceClose(){
   faceToPin = null; show($('#fcPin'), false);
@@ -1291,6 +1325,21 @@ function faceClose(){
   if (faceStream) { faceStream.getTracks().forEach(function(t){ t.stop(); }); faceStream = null; }
   $('#fcVid').srcObject = null;
   show($('#face'), false);
+  if (faceInline) { faceInline = false; $('#face').insertBefore($('#fcWrap'), $('#fcBar')); $('#faceAny').classList.remove('scan'); show($('#fpBtns'), false); if (!inlineRes) renderNames(); }
+}
+function inlineReset(){
+  clearTimeout(inlineT); inlineRes = false;
+  $('#faceAny').classList.remove('res'); show($('#fpRes'), false);
+  if (view === 'names') renderNames();
+}
+// 패널 안에 결과 (이름 · 퇴근 완료 · 시각 · 얼굴) → 잠깐 뒤 홈으로
+function showInlineResult(j){
+  var c = j.type === '출근' ? 'in' : j.type === '퇴근' ? '' : 'etc';
+  var ic = { '출근':'☀️', '퇴근':'🌙', '조퇴':'🌆' }[j.type] || '✅';
+  $('#fpRes').innerHTML = '<span class="rc ' + c + '">' + ic + '</span><div class="rn"><b>' + esc(j.name) + '</b><span class="pl ' + c + '">' + esc(j.type) + ' 완료</span></div><small id="fpResT">' + esc(j.time && j.time.length === 5 ? j.time + ':' + pad2(new Date().getSeconds()) : j.time) + ' · 얼굴</small>';
+  show($('#fpRes'), true); $('#faceAny').classList.add('res');
+  beep(j.type === '출근' ? 880 : 660, .15); setTimeout(function(){ beep(j.type === '출근' ? 1320 : 990, .15); }, 160);
+  clearTimeout(inlineT); inlineT = setTimeout(function(){ inlineReset(); if (view !== 'home') goHome(); }, 2200);
 }
 var faceToPin = null;
 $('#fcCancel').onclick = function(){ var f = faceCancelFn; faceClose(); if (f) f(); };
