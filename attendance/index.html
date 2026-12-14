@@ -227,7 +227,7 @@ input,select{font:inherit;color:var(--text)}
 #pinTitle .nm{display:flex;align-items:center;gap:.7rem}
 .pav{font-style:normal;width:3.2rem;height:3.2rem;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:1.4rem;font-weight:800;background:var(--blue2);color:var(--blue)}
 .ptask{font-size:1.05rem;font-weight:800;border-radius:99px;padding:.3rem .95rem;background:var(--blue2);color:var(--blue)}
-.ptask.in{background:var(--green2);color:var(--green)}.ptask.early,.ptask.field{background:var(--orange2);color:var(--orange)}.ptask.vac,.ptask.half{background:var(--purple2);color:var(--purple)}.ptask.admin{background:#e7ebf2;color:var(--text)}
+.ptask.in{background:var(--green2);color:var(--green)}.ptask.early,.ptask.field{background:var(--orange2);color:var(--orange)}.ptask.vac,.ptask.half{background:var(--purple2);color:var(--purple)}.ptask.admin{background:#e7ebf2;color:var(--text)}.ptask.warn{background:var(--orange2);color:#a45a00}
 #pin .sheet{animation:popIn .2s ease-out}
 @keyframes popIn{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
 #pinHint{color:var(--muted);font-size:1.1rem;margin:.3rem 0 1rem;min-height:1.5rem}
@@ -777,7 +777,7 @@ function askAuth(s, t){
   who = s; task = t; pin = ''; drawDots();
   var tcls = t.kind === 'punch' ? t.op : t.kind === 'admin' ? 'admin' : t.kind === 'reserve' ? (t.params && t.params.kind) || '' : '';
   $('#pinTitle').innerHTML = '<span class="nm">' + (t.kind === 'admin' ? '🛠 ' : '<i class="pav">' + esc(s.name.charAt(0)) + '</i>') + esc(s.name) + '</span>' +
-    (taskLabel(s, t) ? '<span class="ptask ' + esc(tcls || '') + '">' + esc(taskLabel(s, t)) + '</span>' : '');
+    (taskLabel(s, t) ? '<span class="ptask ' + (taskLabel(s, t).charAt(0) === '⚠' ? 'warn' : esc(tcls || '')) + '">' + esc(taskLabel(s, t)) + '</span>' : '');
   hint('PIN 4자리를 입력하세요');
   $('#pad').className = '';
   // 얼굴 등록·삭제는 PIN으로만
