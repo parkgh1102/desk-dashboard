@@ -58,15 +58,16 @@ button:active{transform:scale(.96);opacity:.85}
 .kioskHome:active{transform:scale(.97)}
 /* 위쪽 도구 버튼: 아이콘 + 이름, 같은 크기 */
 /* 도구 막대: 같은 굵기 선 아이콘 + 이름, 한 묶음 */
-#clock .tbar{display:flex;gap:.15rem;background:var(--panel2);border:1px solid var(--line);border-radius:16px;padding:.22rem;height:3.4rem;align-items:stretch}
-#clock .tbar .iconbtn{width:3.5rem;height:auto;background:transparent;border:none;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.2rem;color:var(--text);transition:background .15s,transform .08s}
+#clock .tbar{flex:none;display:flex;gap:0;background:var(--panel2);border:1px solid var(--line);border-radius:16px;padding:.22rem;height:3.4rem;align-items:stretch}
+#clock .tbar .iconbtn{width:3.05rem;height:auto;background:transparent;border:none;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.2rem;color:var(--text);transition:background .15s,transform .08s}
 #clock .tbar .iconbtn svg{width:1.35rem;height:1.35rem;opacity:.85}
 #clock .tbar .iconbtn::after{content:attr(data-l);font-size:.62rem;font-weight:700;color:var(--muted);letter-spacing:-.02em;line-height:1}
 #clock .tbar .iconbtn:active{background:var(--panel);transform:scale(.94)}
 #clock .tbar #refreshBtn.spin svg{animation:tbSpin .8s linear infinite}
 @keyframes tbSpin{to{transform:rotate(360deg)}}
 #clock .tools .iconbtn:active{transform:scale(.95)}
-#clock .tools #sync{display:flex;flex-direction:column;line-height:1.25;font-size:.72rem}
+#clock .tools #sync{display:flex;flex-direction:column;line-height:1.25;font-size:.72rem;white-space:nowrap;min-width:0;overflow:hidden}
+#clock .tools:has(.kioskHome) #sync{display:none} /* 단말기: 홈 버튼이 있으면 좁아서 동기화 글자는 숨김 */
 .tools .sp{flex:1}
 #sync{font-size:.8rem;color:var(--dim)}
 #sync.err{color:var(--warn)}
