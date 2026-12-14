@@ -1461,7 +1461,8 @@ function setPin_(name, np) {
   const sh = sheet_('직원'), n = sh.getLastRow();
   const i = sh.getRange(2, 1, n - 1, 1).getValues().map(r => String(r[0]).trim()).indexOf(name);
   if (i < 0) return false;
-  sh.getRange(i + 2, 2).setNumberFormat('@').setValue(np);
+  // PIN 칸은 시트에서 유형(숫자 등)이 정해진 열일 수 있어 서식은 건드리지 않고 값만 씀 (0으로 시작해도 읽을 때 4자리로 맞춤)
+  sh.getRange(i + 2, 2).setValue(np);
   return true;
 }
 function faceRowsOk_(d) {
