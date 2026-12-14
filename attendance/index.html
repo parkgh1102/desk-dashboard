@@ -1551,35 +1551,55 @@ function faceLearn(name, desc, sides){
 // 몇 번에 한 번(5번째마다) 인증이 끝난 뒤 고개를 좌우로 돌리게 해서 옆얼굴도 학습
 var TURN_EVERY = 5;
 function turnDue(name){
+  var need = store.get('att.turnNeed', {}) || {};
+  if (need[name]) return true; // 지난번에 못 돌려서 취소된 사람은 다음에도 꼭
   var c = store.get('att.turn', {}) || {}; c[name] = (c[name] || 0) + 1; store.set('att.turn', c);
   return c[name] % TURN_EVERY === 0;
 }
+function turnNeed(name, on){ var need = store.get('att.turnNeed', {}) || {}; if (on) need[name] = 1; else delete need[name]; store.set('att.turnNeed', need); }
 function yawOf(r){
   var P = r.landmarks.positions, nose = P[30], lx = (P[36].x + P[39].x) / 2, rx = (P[42].x + P[45].x) / 2;
   return (nose.x - lx) / ((rx - nose.x) || 1); // 1이면 정면, 크거나 작으면 한쪽으로 돌림
 }
+// 9초 안에 좌우로 못 돌리면 인증 취소 → "다시 인증하세요" → 정면 · 왼쪽 · 오른쪽을 다시 (또 못 하면 인증 취소)
 function turnLearn(v, name, front, done){
-  var me1 = faces.list.filter(function(f){ return f.name === name; })[0], got = [], side0 = 0, t0 = Date.now();
-  $('#fcWrap').className = ''; fcBar(0); fcMsg('👈 고개를 살짝 왼쪽으로 돌려 주세요'); beep(660, .08);
-  (function step(){
-    if (!faceStream) return;
-    if (Date.now() - t0 > 9000) return finish(); // 못 돌려도 인증은 이미 됨
-    detect(v).then(function(r){
+  var me1 = faces.list.filter(function(f){ return f.name === name; })[0];
+  run(false);
+  function run(again){
+    var got = [], side0 = 0, frontOk = !again, t0 = Date.now(), limit = again ? 15000 : 9000, total = again ? 3 : 2;
+    fcBar(0);
+    if (again) { $('#fcWrap').className = 'bad'; fcMsg('⚠ 인증이 취소됐어요 · 다시 인증하세요 — 먼저 정면을 봐 주세요'); beep(330, .2); }
+    else { $('#fcWrap').className = ''; fcMsg('👈 고개를 살짝 왼쪽으로 돌려 주세요'); beep(660, .08); }
+    (function step(){
       if (!faceStream) return;
-      if (r && me1) {
-        var y = yawOf(r), side = y > 1.7 ? 1 : y < 0.59 ? -1 : 0;
-        // 같은 사람인지 한 번 더 (옆얼굴이라 넓게)
-        if (side && side !== side0 && bestOf(r.descriptor, me1) < 0.58) {
-          got.push(r.descriptor); side0 = side; fcBar(got.length / 2); beep(880, .06);
-          if (got.length >= 2) return finish();
-          fcMsg('👉 이번엔 반대쪽으로 돌려 주세요');
+      if (Date.now() - t0 > limit) return again ? cancel() : run(true);
+      detect(v).then(function(r){
+        if (!faceStream) return;
+        if (r && me1) {
+          var y = yawOf(r), d = bestOf(r.descriptor, me1);
+          if (!frontOk) {
+            if (y > 0.7 && y < 1.45 && d < MATCH) { frontOk = true; front = r.descriptor; $('#fcWrap').className = ''; fcBar(1 / total); beep(880, .06); fcMsg('👈 이번엔 고개를 살짝 왼쪽으로 돌려 주세요'); }
+          } else {
+            var side = y > 1.7 ? 1 : y < 0.59 ? -1 : 0;
+            // 같은 사람인지 한 번 더 (옆얼굴이라 넓게)
+            if (side && side !== side0 && d < 0.58) {
+              got.push(r.descriptor); side0 = side; fcBar((got.length + (again ? 1 : 0)) / total); beep(880, .06);
+              if (got.length >= 2) return finish();
+              fcMsg('👉 이번엔 반대쪽으로 돌려 주세요');
+            }
+          }
         }
-      }
-      faceLoop = setTimeout(step, 30);
-    }).catch(function(){ faceLoop = setTimeout(step, 300); });
-  })();
-  function finish(){ $('#fcWrap').className = 'ok'; fcBar(1); fcMsg('✅ 고마워요'); faceLearn(name, front, got); setTimeout(done, 150); }
+        faceLoop = setTimeout(step, 30);
+      }).catch(function(){ faceLoop = setTimeout(step, 300); });
+    })();
+    function finish(){ turnNeed(name, false); $('#fcWrap').className = 'ok'; fcBar(1); fcMsg('✅ 고마워요'); faceLearn(name, front, got); setTimeout(done, 150); }
+  }
+  function cancel(){
+    turnNeed(name, true); inlineRes = false; faceClose();
+    showFail('고개를 좌우로 돌리지 않아 인증이 취소됐어요 · 다시 인증해 주세요 (정면 → 왼쪽 → 오른쪽)');
+  }
 }
+
 function dist(a, b){ var s = 0; for (var i = 0; i < 128; i++) { var d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); }
 function bestOf(desc, f){ var m = 9; f.d.forEach(function(x){ m = Math.min(m, dist(desc, x)); }); return m; }
 var MATCH = 0.45, STRONG = 0.40; // 작을수록 엄격 · STRONG보다 가까우면 한 번에 통과
