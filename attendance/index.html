@@ -188,6 +188,29 @@ input,select{font:inherit;color:var(--text)}
 .adr button.p{background:var(--blue);color:#fff}.adr button.w{background:var(--orange2);color:var(--orange)}
 .adwarn{background:var(--orange2);color:#8a4b00;border-radius:.8rem;padding:.6rem .8rem;font-size:.95rem;margin-bottom:.4rem}
 .admsg{min-height:1.3rem;color:var(--blue);font-weight:700;margin:.3rem 0}
+.admsg:empty{display:none}
+/* 관리자: 한눈 요약 */
+.adst{display:grid;grid-template-columns:repeat(4,1fr);gap:.5rem;margin:.2rem 0 .4rem}
+.adst button{background:#fff;border-radius:1rem;padding:.7rem .4rem;text-align:center;box-shadow:0 2px 8px rgba(20,40,80,.06);display:flex;flex-direction:column;align-items:center;gap:.15rem}
+.adst b{font-size:1.7rem;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1}
+.adst small{white-space:nowrap;letter-spacing:-.03em;font-size:.78rem;color:var(--muted);font-weight:700}
+.adst .g b{color:var(--green)}.adst .o b{color:var(--orange)}.adst .r b{color:var(--red)}.adst .z b{color:var(--dim)}
+.adst .o{box-shadow:inset 0 0 0 2px var(--orange2)}.adst .r{box-shadow:inset 0 0 0 2px var(--red2)}
+.ads{border-left:5px solid var(--blue2)}
+.ads.o{border-left-color:var(--orange)}.ads.r{border-left-color:var(--red)}.ads.p{border-left-color:var(--purple)}.ads.g{border-left-color:var(--green)}
+.ads h3{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+.ads h3 .cnt{background:var(--blue2);color:var(--blue);border-radius:99px;padding:.05rem .55rem;font-size:.85rem}
+.ads.o h3 .cnt{background:var(--orange2);color:var(--orange)}.ads.r h3 .cnt{background:var(--red2);color:var(--red)}
+.adok{background:var(--green2);color:var(--green);border-radius:1rem;padding:.75rem .9rem;font-weight:800;margin:.6rem 0;font-size:1rem}
+.adav{font-style:normal;width:2.3rem;height:2.3rem;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:1rem;background:#e7ebf2;color:var(--dim);flex:none}
+.adav.in{background:var(--green2);color:var(--green)}.adav.out{background:var(--blue2);color:var(--blue)}.adav.vac{background:var(--purple2);color:var(--purple)}
+.adr .nm{display:flex;align-items:center;gap:.5rem;min-width:7.5rem;font-weight:800}
+.adr .tags{flex:1;min-width:9rem;display:flex;flex-wrap:wrap;gap:.3rem}
+.adr .tg{font-size:.82rem;font-weight:700;border-radius:.5rem;padding:.15rem .45rem;background:var(--green2);color:var(--green);white-space:nowrap}
+.adr .tg.퇴근{background:var(--blue2);color:var(--blue)}.adr .tg.외근,.adr .tg.조퇴{background:var(--orange2);color:var(--orange)}.adr .tg.휴가,.adr .tg.반차{background:var(--purple2);color:var(--purple)}
+.adr .tg small{font-weight:500;opacity:.75;margin-left:.2rem}
+.adr .none{color:var(--dim);font-size:.88rem}
+.adr .ctl{display:flex;gap:.35rem;align-items:center;margin-left:auto}
 /* 야간 큰 시계 */
 #nightOv{position:fixed;inset:0;background:#000;z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#9aa6bb;cursor:pointer;user-select:none}
 #nightOv.hide{display:none}
@@ -1397,35 +1420,56 @@ $('#toAdmin').onclick = function(){
 var TYPE_ICON = { '출근':'☀️', '퇴근':'🌙', '휴가':'🌴' };
 function renderAdmin(msg){
   var j = adData, h = '';
+  var forgot = j.forgot || [], missing = j.missing || [], absent = j.absent || [], staffL = j.staff || [];
+  var onCnt = staffL.filter(function(x){ return x.state === 'in' || x.state === 'field'; }).length;
+  var noReason = absent.reduce(function(n, x){ return n + x.days.filter(function(d){ return !d.reason; }).length; }, 0);
   if (!j.hasPin) h += '<div class="adwarn">⚠ 관리자 PIN이 없어서 누구나 ⚙로 이 화면을 열 수 있어요. 구글 시트 <b>설정</b> 탭 「관리자 PIN」에 숫자 4자리를 넣어 주세요.</div>';
+  // 한눈 요약 (누르면 그 칸으로)
+  h += '<div class="adst">' +
+    '<button type="button" class="g" data-go="adToday"><b>' + onCnt + '</b><small>지금 근무</small></button>' +
+    '<button type="button" class="' + (forgot.length ? 'o' : 'z') + '" data-go="adForgot"><b>' + forgot.length + '</b><small>퇴근 깜빡</small></button>' +
+    '<button type="button" class="' + (missing.length ? 'r' : 'z') + '" data-go="adMiss"><b>' + missing.length + '</b><small>퇴근 누락</small></button>' +
+    '<button type="button" class="' + (noReason ? 'r' : 'z') + '" data-go="adAbs"><b>' + noReason + '</b><small>미출근 사유 없음</small></button></div>';
   h += '<div class="admsg" id="adMsg">' + esc(msg || '') + '</div>';
-  if ((j.forgot || []).length) h += '<div class="ads"><h3>⏰ 퇴근을 안 찍은 사람<em>실제 퇴근 시각을 넣고 퇴근</em></h3>' + j.forgot.map(function(x){
-    return '<div class="adr"><b>' + esc(x.name) + '</b><span class="rs">' + esc(x.in) + ' 출근' + (x.field ? ' (외근)' : '') + ' · 퇴근 예정 ' + esc(x.end) + '</span>' +
-      '<input type="time" value="' + esc(x.end) + '" data-tm="f' + esc(x.name) + '"><button type="button" class="p" data-ad="out" data-n="' + esc(x.name) + '" data-t="f' + esc(x.name) + '">퇴근 넣기</button></div>';
+  if (!forgot.length && !missing.length && !noReason) h += '<div class="adok">✓ 지금 고칠 기록이 없어요</div>';
+  if (forgot.length) h += '<div class="ads o" id="adForgot"><h3>⏰ 퇴근을 안 찍은 사람 <span class="cnt">' + forgot.length + '</span><em>실제 퇴근 시각을 넣고 퇴근</em></h3>' + forgot.map(function(x){
+    return '<div class="adr"><span class="nm"><i class="adav in">' + esc(x.name.charAt(0)) + '</i>' + esc(x.name) + '</span><span class="tags"><span class="tg">' + esc(x.in) + ' 출근' + (x.field ? '(외근)' : '') + '</span><span class="none">퇴근 예정 ' + esc(x.end) + '</span></span>' +
+      '<span class="ctl"><input type="time" value="' + esc(x.end) + '" data-tm="f' + esc(x.name) + '"><button type="button" class="p" data-ad="out" data-n="' + esc(x.name) + '" data-t="f' + esc(x.name) + '">퇴근 넣기</button></span></div>';
   }).join('') + '</div>';
-  if ((j.missing || []).length) h += '<div class="ads"><h3>⚠ 지난 날 퇴근 누락<em>퇴근 시각을 넣고 고치기</em></h3>' + j.missing.map(function(x, i){
-    return '<div class="adr"><b>' + esc(x.name) + '</b><span class="rs">' + esc(x.date.slice(5).replace('-', '/')) + '(' + esc(x.wd) + ') ' + esc(x.in) + ' 출근</span>' +
-      '<input type="time" value="' + esc(j.workEnd || '18:00') + '" data-tm="m' + i + '"><button type="button" class="p" data-ad="fixout" data-n="' + esc(x.name) + '" data-d="' + esc(x.date) + '" data-t="m' + i + '">고치기</button></div>';
+  if (missing.length) h += '<div class="ads r" id="adMiss"><h3>⚠ 지난 날 퇴근 누락 <span class="cnt">' + missing.length + '</span><em>퇴근 시각을 넣고 고치기</em></h3>' + missing.map(function(x, i){
+    return '<div class="adr"><span class="nm"><i class="adav">' + esc(x.name.charAt(0)) + '</i>' + esc(x.name) + '</span><span class="tags"><span class="tg">' + esc(x.date.slice(5).replace('-', '/')) + '(' + esc(x.wd) + ') ' + esc(x.in) + ' 출근</span></span>' +
+      '<span class="ctl"><input type="time" value="' + esc(j.workEnd || '18:00') + '" data-tm="m' + i + '"><button type="button" class="p" data-ad="fixout" data-n="' + esc(x.name) + '" data-d="' + esc(x.date) + '" data-t="m' + i + '">고치기</button></span></div>';
   }).join('') + '</div>';
-  h += '<div class="ads"><h3>📋 오늘 기록<em>시각을 비우면 지금 시각</em></h3>' + (j.staff || []).map(function(x){
-    var rs = x.recs.length ? x.recs.map(function(r){ return (TYPE_ICON[r.type] || '') + r.time + ' ' + r.type + (r.note && r.note !== '대시보드' ? '(' + r.note + ')' : '') + (r.src ? ' · ' + r.src : ''); }).join('<br>') : '기록 없음';
+  // 오늘 기록: 기록 있는 사람 먼저
+  var sorted = staffL.slice().sort(function(a, b){ return (b.recs.length > 0) - (a.recs.length > 0); });
+  h += '<div class="ads" id="adToday"><h3>📋 오늘 기록 <span class="cnt">' + staffL.filter(function(x){ return x.recs.length; }).length + '/' + staffL.length + '</span><em>시각을 비우면 지금 시각</em></h3>' + sorted.map(function(x){
     var on = x.state === 'in' || x.state === 'field';
-    return '<div class="adr"><b>' + esc(x.name) + '</b><span class="rs">' + rs + '</span>' +
-      '<input type="time" data-tm="t' + esc(x.name) + '">' +
+    var av = on ? 'in' : x.state === 'out' ? 'out' : (x.state === 'vac' || x.state === 'half') ? 'vac' : '';
+    var tags = x.recs.length ? x.recs.map(function(r){
+      return '<span class="tg ' + esc(r.type) + '">' + esc(r.time) + ' ' + esc(r.type) + (r.note && r.note !== '대시보드' ? '(' + esc(r.note) + ')' : '') + (r.src ? '<small>' + esc(String(r.src).replace(/^.*·\s*/, '').replace('가온 출퇴근', '단말기')) + '</small>' : '') + '</span>';
+    }).join('') : '<span class="none">기록 없음</span>';
+    return '<div class="adr"><span class="nm"><i class="adav ' + av + '">' + esc(x.name.charAt(0)) + '</i>' + esc(x.name) + '</span><span class="tags">' + tags + '</span>' +
+      '<span class="ctl"><input type="time" data-tm="t' + esc(x.name) + '">' +
       (on ? '<button type="button" class="p" data-ad="out" data-n="' + esc(x.name) + '" data-t="t' + esc(x.name) + '">퇴근</button>'
           : '<button type="button" class="p" data-ad="in" data-n="' + esc(x.name) + '" data-t="t' + esc(x.name) + '">출근</button>') +
-      (x.recs.length ? '<button type="button" class="w" data-ad="undo" data-n="' + esc(x.name) + '">↩ 마지막 취소</button>' : '') + '</div>';
+      (x.recs.length ? '<button type="button" class="w" data-ad="undo" data-n="' + esc(x.name) + '">↩ 취소</button>' : '') + '</span></div>';
   }).join('') + '</div>';
-  if ((j.absent || []).length) h += '<div class="ads"><h3>🚫 이번 달 미출근<em>사유는 본인이 내 근무에서 적어요</em></h3>' + j.absent.map(function(x){
-    return '<div class="adr"><b>' + esc(x.name) + '</b><span class="rs">' + x.days.map(function(d){ return esc(d.d.slice(5).replace('-', '/')) + '(' + esc(d.wd) + ') ' + (d.reason ? '— ' + esc(d.reason) : '<span style="color:var(--red)">사유 없음</span>'); }).join('<br>') + '</span></div>';
+  if (absent.length) h += '<div class="ads p" id="adAbs"><h3>🚫 이번 달 미출근 <span class="cnt">' + absent.reduce(function(n, x){ return n + x.days.length; }, 0) + '일</span><em>사유는 본인이 내 근무에서 적어요</em></h3>' + absent.map(function(x){
+    return '<div class="adr"><span class="nm"><i class="adav">' + esc(x.name.charAt(0)) + '</i>' + esc(x.name) + '</span><span class="tags">' + x.days.map(function(d){
+      return '<span class="tg ' + (d.reason ? '휴가' : '조퇴') + '" style="' + (d.reason ? '' : 'background:var(--red2);color:var(--red)') + '">' + esc(d.d.slice(5).replace('-', '/')) + '(' + esc(d.wd) + ') ' + (d.reason ? esc(d.reason) : '사유 없음') + '</span>';
+    }).join('') + '</span></div>';
   }).join('') + '</div>';
-  h += '<div class="ads"><h3>📄 근무 확인서</h3><div class="adr"><span class="rs">지난 달 근태 요약과 사람별 근무 확인서(PDF)를 요약 메일 주소로 보내요</span><button type="button" class="p" data-ad="mail">메일로 보내기</button></div></div>';
+  h += '<div class="ads g"><h3>📄 근무 확인서</h3><div class="adr"><span class="tags"><span class="none">지난 달 근태 요약과 사람별 근무 확인서(PDF)를 요약 메일 주소로 보내요</span></span><span class="ctl"><button type="button" class="p" data-ad="mail">📧 메일로 보내기</button></span></div></div>';
   $('#adBody').innerHTML = h;
 }
 $('#adBody').addEventListener('click', function(ev){
+  var g = ev.target.closest('[data-go]'); if (!g) return;
+  var el = $('#' + g.getAttribute('data-go')); if (el) el.scrollIntoView({ behavior:'smooth', block:'start' });
+});
+$('#adBody').addEventListener('click', function(ev){
   var b = ev.target.closest('[data-ad]'); if (!b || b.disabled) return;
   var op = b.getAttribute('data-ad'), name = b.getAttribute('data-n') || '', tk = b.getAttribute('data-t');
-  if (op === 'undo' && !b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = '한 번 더 누르면 취소'; setTimeout(function(){ if (b.isConnected) { b.classList.remove('arm'); b.textContent = '↩ 마지막 취소'; } }, 3000); return; }
+  if (op === 'undo' && !b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = '한 번 더 누르면 취소'; setTimeout(function(){ if (b.isConnected) { b.classList.remove('arm'); b.textContent = '↩ 취소'; } }, 3000); return; }
   var q = Object.assign({ action:'adminOp', op:op, name:name }, adminCred);
   if (tk) { var inp = $('#adBody').querySelector('[data-tm="' + tk + '"]'); if (inp && inp.value) q.time = inp.value; }
   if (op === 'fixout') { q.date = b.getAttribute('data-d'); if (!q.time) return; }
