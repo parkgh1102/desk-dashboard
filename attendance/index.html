@@ -1578,14 +1578,16 @@ function turnLearn(v, name, front, done){
         if (r && me1) {
           var y = yawOf(r), d = bestOf(r.descriptor, me1);
           if (!frontOk) {
-            if (y > 0.7 && y < 1.45 && d < MATCH) { frontOk = true; front = r.descriptor; $('#fcWrap').className = ''; fcBar(1 / total); beep(880, .06); fcMsg('👈 이번엔 고개를 살짝 왼쪽으로 돌려 주세요'); }
+            if (y > 0.7 && y < 1.45 && d < MATCH) { frontOk = true; front = r.descriptor; $('#fcWrap').className = ''; fcBar(1 / total); chime(); fcMsg('✅ 정면 확인! 👈 이번엔 고개를 살짝 왼쪽으로 돌려 주세요'); }
           } else {
             var side = y > 1.7 ? 1 : y < 0.59 ? -1 : 0;
             // 같은 사람인지 한 번 더 (옆얼굴이라 넓게)
             if (side && side !== side0 && d < 0.58) {
-              got.push(r.descriptor); side0 = side; fcBar((got.length + (again ? 1 : 0)) / total); beep(880, .06);
-              if (got.length >= 2) return finish();
-              fcMsg('👉 이번엔 반대쪽으로 돌려 주세요');
+              got.push(r.descriptor); side0 = side; fcBar((got.length + (again ? 1 : 0)) / total);
+              if (got.length >= 2) return finish(); // 오른쪽까지 확인 → 인증
+              // 왼쪽 확인: 알림 소리 + 초록 깜빡임 + 안내
+              chime(); $('#fcWrap').className = 'ok'; setTimeout(function(){ if (faceStream) $('#fcWrap').className = ''; }, 500);
+              fcMsg('✅ 왼쪽 확인! 👉 이번엔 오른쪽으로 돌려 주세요');
             }
           }
         }
@@ -1717,6 +1719,7 @@ function faceEnroll(name, ok, auto){
 
 /* ---------- 소리 ---------- */
 var ac = null;
+function chime(){ beep(880, .14); setTimeout(function(){ beep(1320, .2); }, 150); } // 단계 확인 알림 (딩동)
 function beep(freq, len){
   try {
     ac = ac || new (window.AudioContext || window.webkitAudioContext)();
