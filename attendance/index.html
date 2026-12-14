@@ -223,25 +223,40 @@ input,select{font:inherit;color:var(--text)}
 #result,#loading{z-index:13}
 #face{z-index:12}
 .sheet{background:#f7faff;border-radius:1.8rem;width:min(92vw,34rem);max-height:94vh;overflow-y:auto;padding:1.5rem 1.4rem;text-align:center;box-shadow:0 20px 60px rgba(20,40,80,.3)}
-#pinTitle{font-size:2rem;font-weight:800}
+#pinTitle{font-size:2rem;font-weight:800;display:flex;flex-direction:column;align-items:center;gap:.45rem}
+#pinTitle .nm{display:flex;align-items:center;gap:.7rem}
+.pav{font-style:normal;width:3.2rem;height:3.2rem;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:1.4rem;font-weight:800;background:var(--blue2);color:var(--blue)}
+.ptask{font-size:1.05rem;font-weight:800;border-radius:99px;padding:.3rem .95rem;background:var(--blue2);color:var(--blue)}
+.ptask.in{background:var(--green2);color:var(--green)}.ptask.early,.ptask.field{background:var(--orange2);color:var(--orange)}.ptask.vac,.ptask.half{background:var(--purple2);color:var(--purple)}.ptask.admin{background:#e7ebf2;color:var(--text)}
+#pin .sheet{animation:popIn .2s ease-out}
+@keyframes popIn{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
 #pinHint{color:var(--muted);font-size:1.1rem;margin:.3rem 0 1rem;min-height:1.5rem}
 #pinHint.err{color:var(--red);font-weight:700}
 #dots{display:flex;justify-content:center;gap:1.1rem;margin-bottom:1.1rem}
 #dots span{width:1.25rem;height:1.25rem;border-radius:50%;border:2px solid var(--dim)}
-#dots span.on{background:var(--blue);border-color:var(--blue)}
+#dots span.on{background:var(--blue);border-color:var(--blue);transform:scale(1.15)}
+#dots span{transition:transform .12s,background .12s}
 #dots.shake{animation:shake .35s}
 @keyframes shake{25%{transform:translateX(-.7rem)}75%{transform:translateX(.7rem)}}
 #pad{display:grid;grid-template-columns:repeat(3,1fr);gap:.7rem}
 #pad button{font-size:2.1rem;font-weight:600;height:4.6rem;border-radius:1.1rem;background:#fff;box-shadow:0 2px 6px rgba(60,90,150,.1)}
-#pad button:active{background:var(--blue2)}
+#pad button:active{background:var(--blue2);transform:scale(.95)}
+#pad button{transition:transform .06s,background .06s}
 #pad button.fn{font-size:1.2rem;color:var(--muted);background:transparent;box-shadow:none}
 #pad.busy{opacity:.4;pointer-events:none}
 #authSeg{margin-top:.9rem;grid-template-columns:1fr 1fr}
 #authSeg button{font-size:1.2rem;padding:.85rem 0}
 #result .sheet{padding:2.2rem 1.4rem}
-#rIcon{font-size:4rem}
+#rIcon{font-size:3.6rem;width:6.4rem;height:6.4rem;margin:0 auto .3rem;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--blue2);animation:rPop .45s cubic-bezier(.2,1.6,.4,1)}
+#result.in #rIcon{background:var(--green2)}#result.etc #rIcon{background:var(--purple2)}#result.fail #rIcon{background:var(--red2)}
+@keyframes rPop{0%{transform:scale(.3);opacity:0}100%{transform:none;opacity:1}}
+#result .sheet{position:relative;overflow:hidden;animation:popIn .2s ease-out}
+#rBar{position:absolute;left:0;bottom:0;height:.4rem;width:100%;background:var(--blue);transform-origin:left}
+#result.in #rBar{background:var(--green)}#result.etc #rBar{background:var(--purple)}#result.fail #rBar{background:var(--red)}
+#rBar.run{animation:rBar linear forwards}
+@keyframes rBar{from{transform:scaleX(1)}to{transform:scaleX(0)}}
 #rTitle{font-size:2.3rem;font-weight:800;margin:.3rem 0}
-#rTime{font-size:3.4rem;font-weight:300;font-variant-numeric:tabular-nums}
+#rTime{font-size:3.4rem;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 #rMsg{color:var(--muted);font-size:1.15rem;margin-top:.6rem;line-height:1.6}
 #rMsg b{color:var(--text)}
 #rBtns{display:grid;grid-template-columns:1fr 1fr;gap:.8rem;margin-top:1.3rem}
@@ -419,6 +434,7 @@ input,select{font:inherit;color:var(--text)}
       <button type="button" class="full" id="rMe">📊 내 근무 보기</button>
     </div>
     <div id="rCount"></div>
+    <div id="rBar"></div>
   </div>
 </div>
 
@@ -759,8 +775,10 @@ function taskLabel(s, t){
 function askAuth(s, t){
   if (!s) return;
   who = s; task = t; pin = ''; drawDots();
-  $('#pinTitle').textContent = s.name;
-  hint(taskLabel(s, t) + ' · PIN 4자리를 입력하세요');
+  var tcls = t.kind === 'punch' ? t.op : t.kind === 'admin' ? 'admin' : t.kind === 'reserve' ? (t.params && t.params.kind) || '' : '';
+  $('#pinTitle').innerHTML = '<span class="nm">' + (t.kind === 'admin' ? '🛠 ' : '<i class="pav">' + esc(s.name.charAt(0)) + '</i>') + esc(s.name) + '</span>' +
+    (taskLabel(s, t) ? '<span class="ptask ' + esc(tcls || '') + '">' + esc(taskLabel(s, t)) + '</span>' : '');
+  hint('PIN 4자리를 입력하세요');
   $('#pad').className = '';
   // 얼굴 등록·삭제는 PIN으로만
   show($('#authSeg'), !!cfg.face && t.kind !== 'faceSet' && t.kind !== 'faceDel' && (t.kind !== 'admin' || adminNames.length > 0));
@@ -954,6 +972,7 @@ function showResultSimple(icon, title, time, msg){
 function startResultTimer(sec){
   resLeft = sec; clearInterval(resT);
   $('#rCount').textContent = '';
+  var bar = $('#rBar'); bar.className = ''; void bar.offsetWidth; bar.style.animationDuration = sec + 's'; bar.className = 'run'; // 남은 시간 막대
   resT = setInterval(function(){
     resLeft--;
     if (!$('#rBtns').classList.contains('hide')) $('#rCount').textContent = resLeft + '초 뒤 홈으로';
