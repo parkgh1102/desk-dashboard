@@ -498,7 +498,7 @@ input,select{font:inherit;color:var(--text)}
 
 <div id="face" class="hide">
   <div id="fcTitle">얼굴 인식</div>
-  <div id="fcWrap"><video id="fcVid" playsinline muted autoplay></video></div>
+  <div id="fcWrap"><video id="fcVid" playsinline muted autoplay poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video></div>
   <div id="fcBar"><i></i></div>
   <div id="fcMsg"></div>
   <div class="fcBtns"><button type="button" id="fcPin" class="hide">🔢 PIN으로</button><button type="button" id="fcCancel">취소</button></div>
@@ -1312,6 +1312,7 @@ function warmFace(fa){
 }
 // faceInline: 출/퇴근 화면의 큰 패널 안 동그라미에서 바로 인식 (전체 화면 대신)
 var faceInline = false, inlineRes = false, inlineT = null;
+function faceShut(){ return !faceInline && $('#face').classList.contains('hide'); } // 얼굴 화면(전체·패널)이 닫혔나
 function faceUI(title, msg){
   $('#fcTitle').textContent = title; fcMsg(msg); $('#fcWrap').className = ''; $('#fcBar i').style.width = '0';
   if (faceInline) { var pn = $('#faceAny'); pn.classList.add('scan'); $('#fpRing').appendChild($('#fcWrap')); $('#fpTitle').textContent = '얼굴을 동그라미에 맞춰 주세요'; show($('#fpBtns'), true); return; }
@@ -1351,14 +1352,14 @@ function faceStart(title, cb){
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { fcMsg('⚠ 이 기기에서 카메라를 쓸 수 없어요. PIN을 쓰세요'); return; }
   var libOk = null, camOk = false, v = $('#fcVid'), fired = false;
   function both(){
-    if (fired || $('#face').classList.contains('hide')) return;
+    if (fired || faceShut()) return;
     if (libOk === false) { fcMsg('⚠ 얼굴 인식을 불러오지 못했어요. 인터넷 연결을 확인하거나 PIN을 쓰세요'); return; }
     if (libOk && camOk) { fired = true; fcMsg('카메라를 바라봐 주세요'); cb(v); }
   }
   // 카메라와 얼굴 인식 준비를 동시에
   loadFaceLib(function(ok){ libOk = ok; both(); });
   navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user', width:{ ideal:480 }, height:{ ideal:360 } }, audio:false }).then(function(st){
-    if ($('#face').classList.contains('hide')) { st.getTracks().forEach(function(t){ t.stop(); }); return; }
+    if (faceShut()) { st.getTracks().forEach(function(t){ t.stop(); }); return; }
     faceStream = st; v.srcObject = st;
     var ready = function(){ camOk = true; both(); };
     if (v.readyState >= 2) ready(); else v.onloadeddata = ready;
