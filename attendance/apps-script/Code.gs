@@ -1498,10 +1498,14 @@ function pinForce_(p) {
   if (bad) return bad;
   const np = String(p.newPin || ''), nb = newPinBad_(np);
   if (nb) return nb;
-  if (!faceRowsOk_(p.d)) return { ok: false, error: '얼굴 데이터가 올바르지 않아요' };
+  // 얼굴: 새로 찍은 얼굴(d)로 바꾸거나, 단말기가 등록된 얼굴로 본인 확인(face=1)
+  const hasD = p.d != null;
+  if (hasD && !faceRowsOk_(p.d)) return { ok: false, error: '얼굴 데이터가 올바르지 않아요' };
+  if (!hasD && String(p.face || '') !== '1') return { ok: false, error: '얼굴 인증이 필요해요' };
   const lock = LockService.getScriptLock(); lock.waitLock(15000);
   try {
     if (!setPin_(name, np)) return { ok: false, error: '직원 탭에 없는 이름이에요' };
+    if (!hasD) return { ok: true, name: name };
     const fs = faceSheet_(), fn = fs.getLastRow();
     const fnames = fn < 2 ? [] : fs.getRange(2, 1, fn - 1, 1).getValues().map(r => String(r[0]).trim());
     const row = [name, new Date(), JSON.stringify(p.d.map(x => x.map(v => Math.round(v * 10000) / 10000)))];
