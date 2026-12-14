@@ -1516,7 +1516,7 @@ function renderAgenda(){
     var dd = (e.s.getMonth() + 1) + '/' + e.s.getDate() + '(' + DOW.charAt(e.s.getDay()) + ')' + (multi ? ' ~ ' + (last.getMonth() + 1) + '/' + last.getDate() + '(' + DOW.charAt(last.getDay()) + ')' : '');
     var tm = e.allDay ? '종일' : hm(e.s) + ' ~ ' + hm(e.e);
     return '<div class="ev" data-d="' + ymdOf(e.s < from ? from : e.s) + '"><div class="bar" style="background:' + esc(e.color || 'var(--accent)') + '"></div>' +
-      '<div class="tm" style="min-width:6.5rem">' + dd + '<br><span style="color:var(--dim)">' + tm + '</span></div>' +
+      '<div class="tm" style="width:auto;white-space:nowrap">' + dd + '<br><span style="color:var(--dim)">' + tm + '</span></div>' +
       '<div class="body"><div class="tt">' + esc(e.title || '(제목 없음)') + '</div>' + (e.location ? '<div class="loc">📍 ' + esc(e.location) + '</div>' : '') +
       (e.desc ? '<div class="loc">' + esc(e.desc) + '</div>' : '') + '</div></div>';
   }).join('');
