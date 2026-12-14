@@ -57,8 +57,14 @@ button:active{transform:scale(.96);opacity:.85}
 .kioskHome .ht small{font-size:.78rem;opacity:.85;font-weight:600}
 .kioskHome:active{transform:scale(.97)}
 /* 위쪽 도구 버튼: 아이콘 + 이름, 같은 크기 */
-#clock .tools .iconbtn{width:3.4rem;height:3.4rem;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.15rem;font-size:1.35rem}
-#clock .tools .iconbtn::after{content:attr(data-l);font-size:.62rem;font-weight:700;color:var(--dim);letter-spacing:-.02em}
+/* 도구 막대: 같은 굵기 선 아이콘 + 이름, 한 묶음 */
+#clock .tbar{display:flex;gap:.15rem;background:var(--panel2);border:1px solid var(--line);border-radius:16px;padding:.22rem;height:3.4rem;align-items:stretch}
+#clock .tbar .iconbtn{width:3.5rem;height:auto;background:transparent;border:none;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.2rem;color:var(--text);transition:background .15s,transform .08s}
+#clock .tbar .iconbtn svg{width:1.35rem;height:1.35rem;opacity:.85}
+#clock .tbar .iconbtn::after{content:attr(data-l);font-size:.62rem;font-weight:700;color:var(--muted);letter-spacing:-.02em;line-height:1}
+#clock .tbar .iconbtn:active{background:var(--panel);transform:scale(.94)}
+#clock .tbar #refreshBtn.spin svg{animation:tbSpin .8s linear infinite}
+@keyframes tbSpin{to{transform:rotate(360deg)}}
 #clock .tools .iconbtn:active{transform:scale(.95)}
 #clock .tools #sync{display:flex;flex-direction:column;line-height:1.25;font-size:.72rem}
 .tools .sp{flex:1}
@@ -495,10 +501,12 @@ body.portrait #clock{flex:none}
         <span id="sync"></span>
         <span class="sp"></span>
         <button class="iconbtn hide" id="modeBtn" title="회사/집 모드 전환">🏢</button>
-        <button class="iconbtn" id="themeBtn" title="다크/라이트 전환" data-l="화면">☀︎</button>
-        <button class="iconbtn" id="busBtn" title="버스 노선 검색" data-l="버스">🚌</button>
-        <button class="iconbtn" id="refreshBtn" title="새로고침" data-l="새로고침">⟳</button>
-        <button class="iconbtn" id="gear" title="설정" data-l="설정">⚙︎</button>
+        <div class="tbar">
+        <button class="iconbtn" id="themeBtn" title="다크/라이트 전환" data-l="화면"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg></button>
+        <button class="iconbtn" id="busBtn" title="버스 노선 검색" data-l="버스"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="3.5" width="15" height="15" rx="3"/><path d="M4.5 11h15M8 18.5v2M16 18.5v2"/><circle cx="8.3" cy="14.8" r=".9" fill="currentColor"/><circle cx="15.7" cy="14.8" r=".9" fill="currentColor"/></svg></button>
+        <button class="iconbtn" id="refreshBtn" title="새로고침" data-l="새로고침"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.35-5.65"/><path d="M20 4v4.5h-4.5"/></svg></button>
+        <button class="iconbtn" id="gear" title="설정" data-l="설정"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg></button>
+        </div>
       </div>
       <div id="time">--:--</div>
       <div id="date"></div>
@@ -2786,7 +2794,7 @@ var theme = store.get('dash.theme', 'dark');
 function applyTheme(){
   var light = theme === 'light';
   document.body.classList.toggle('light', light);
-  $('#themeBtn').textContent = light ? '☾' : '☀︎';
+  $('#themeBtn').innerHTML = light ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>';
   $('#themeBtn').title = light ? '다크 모드로' : '라이트 모드로';
 }
 $('#themeBtn').onclick = function(){ theme = theme === 'light' ? 'dark' : 'light'; store.set('dash.theme', theme); applyTheme(); };
@@ -2908,7 +2916,7 @@ form.addEventListener('submit', function(ev){
 });
 /* ⟳ = 페이지 전체 새로고침 (새 버전 코드도 함께 받음). 주소에 매번 다른 값을 붙여 캐시를 피함 */
 function hardReload(){ location.replace(location.pathname + '?r=' + Date.now() + (KIOSK ? '&kiosk=1' : '')); }
-$('#refreshBtn').onclick = hardReload;
+$('#refreshBtn').onclick = function(){ this.classList.add('spin'); setTimeout(hardReload, 150); };
 
 /* 새 버전 자동 감지: 30분마다 사이트의 index.html을 확인해 바뀌었으면 스스로 새로고침 */
 var pageSig = null;
