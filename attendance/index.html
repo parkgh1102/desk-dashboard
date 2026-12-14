@@ -1526,12 +1526,11 @@ function faceStart(title, cb){
 }
 var DET_OPT = null;
 // 깜빡임 확인용: 얼굴 특징값(무거움) 없이 눈 위치만 빠르게
-var LITE_OPT = null;
-function detectLite(v){
-  var fa = window.faceapi;
-  LITE_OPT = LITE_OPT || new fa.TinyFaceDetectorOptions({ inputSize:160, scoreThreshold:0.4 });
-  return fa.detectSingleFace(v, LITE_OPT).withFaceLandmarks(true);
-}
+// 고개를 돌린 얼굴은 검출 점수가 0.4~0.6으로 낮게 나와서 기준을 낮춘 검출 (돌리기·등록용)
+var SIDE_OPT = null;
+function sideOpt(){ return SIDE_OPT = SIDE_OPT || new window.faceapi.TinyFaceDetectorOptions({ inputSize:224, scoreThreshold:0.3 }); }
+function detectLite(v){ return window.faceapi.detectSingleFace(v, sideOpt()).withFaceLandmarks(true); } // 방향만 빠르게 (특징값 없이)
+function detectSide(v){ return window.faceapi.detectSingleFace(v, sideOpt()).withFaceLandmarks(true).withFaceDescriptor(); }
 function detect(v){
   var fa = window.faceapi;
   DET_OPT = DET_OPT || new fa.TinyFaceDetectorOptions({ inputSize:224, scoreThreshold:0.5 }); // 160은 조금 떨어진 얼굴을 못 찾음
@@ -1560,51 +1559,53 @@ function turnDue(name){
 function turnNeed(name, on){ var need = store.get('att.turnNeed', {}) || {}; if (on) need[name] = 1; else delete need[name]; store.set('att.turnNeed', need); }
 function yawOf(r){
   var P = r.landmarks.positions, nose = P[30], lx = (P[36].x + P[39].x) / 2, rx = (P[42].x + P[45].x) / 2;
-  return (nose.x - lx) / ((rx - nose.x) || 1); // 1이면 정면, 크거나 작으면 한쪽으로 돌림
+  return (nose.x - (lx + rx) / 2) / (Math.abs(rx - lx) || 1); // 0 정면 · +는 왼쪽 · -는 오른쪽 (예전 비율식은 많이 돌리면 값이 뒤집혀 오른쪽이 안 잡혔음)
 }
+var TURN_MIN = 0.2; // 정면에서 이만큼 돌리면 인정 (실측: 정면 ±0.05, 왼쪽 +0.5 이상, 오른쪽 -0.37)
 // 9초 안에 좌우로 못 돌리면 인증 취소 → "다시 인증하세요" → 정면 · 왼쪽 · 오른쪽을 다시 (또 못 하면 인증 취소)
 function turnLearn(v, name, front, done){
   var me1 = faces.list.filter(function(f){ return f.name === name; })[0];
   run(false);
   function run(again){
-    var got = [], side0 = 0, base = null, frontOk = !again, t0 = Date.now(), limit = again ? 15000 : 9000, total = again ? 3 : 2;
+    // 순서: (다시 인증이면 정면 →) 왼쪽 → 오른쪽 · 방향은 가벼운 검출로 빠르게 보고, 돌린 순간에만 특징값을 계산해 본인 확인
+    var got = [], base = null, frontOk = !again, t0 = Date.now(), limit = again ? 15000 : 9000, total = again ? 3 : 2, busy = false;
     fcBar(0);
     if (again) { $('#fcWrap').className = 'bad'; fcMsg('⚠ 인증이 취소됐어요 · 다시 인증하세요 — 먼저 정면을 봐 주세요'); beep(330, .2); }
-    else { $('#fcWrap').className = ''; fcMsg('👈 고개를 살짝 왼쪽으로 돌려 주세요'); beep(660, .08); }
+    else { $('#fcWrap').className = ''; fcMsg('👈 고개를 왼쪽으로 돌려 주세요'); beep(660, .08); }
     (function step(){
       if (!faceStream) return;
       if (Date.now() - t0 > limit) return again ? cancel() : run(true);
-      detect(v).then(function(r){
-        if (!faceStream) return;
-        if (r && me1) {
-          var y = yawOf(r), d = bestOf(r.descriptor, me1);
-          if (base == null) base = y > 0.6 && y < 1.6 ? y : 1; // 이 사람의 정면 값 (카메라가 비스듬해도 맞게)
-          var rel = y / base;
-          if (!frontOk) {
-            if (y / base > 0.8 && y / base < 1.25 && d < MATCH) { frontOk = true; front = r.descriptor; base = y; $('#fcWrap').className = ''; fcBar(1 / total); chime(); fcMsg('✅ 정면 확인! 👈 이번엔 고개를 살짝 왼쪽으로 돌려 주세요'); }
-          } else {
-            var side = rel > 1.45 ? 1 : rel < 0.69 ? -1 : 0;
-            // 같은 사람인지 한 번 더 (옆얼굴이라 넓게 · 정면은 방금 확인됨)
-            if (side && side !== side0 && d < 0.62) {
-              got.push(r.descriptor); side0 = side; fcBar((got.length + (again ? 1 : 0)) / total);
-              if (got.length >= 2) return finish(); // 오른쪽까지 확인 → 인증
-              // 왼쪽 확인: 알림 소리 + 초록 깜빡임 + 안내
-              chime(); $('#fcWrap').className = 'ok'; setTimeout(function(){ if (faceStream) $('#fcWrap').className = ''; }, 500);
-              fcMsg('✅ 왼쪽 확인! 👉 이번엔 오른쪽으로 돌려 주세요');
-            }
-          }
+      var want = got.length === 0 ? 1 : -1; // 먼저 왼쪽(+), 그다음 오른쪽(-)
+      var job = !frontOk ? detectSide(v).then(function(r){
+        if (!r || !me1) return;
+        var y = yawOf(r);
+        if (Math.abs(y) < 0.15 && bestOf(r.descriptor, me1) < MATCH) {
+          frontOk = true; front = r.descriptor; base = y; $('#fcWrap').className = ''; fcBar(1 / total); chime(); fcMsg('✅ 정면 확인! 👈 이번엔 고개를 왼쪽으로 돌려 주세요');
         }
-        faceLoop = setTimeout(step, 30);
-      }).catch(function(){ faceLoop = setTimeout(step, 300); });
+      }) : detectLite(v).then(function(r){
+        if (!r || !me1) return;
+        var y = yawOf(r);
+        if (base == null) base = Math.abs(y) < 0.15 ? y : 0; // 이 사람·이 카메라의 정면 값
+        if ((y - base) * want < TURN_MIN) return;
+        // 충분히 돌림 → 이 장면으로 본인 확인 + 학습용 특징값
+        return detectSide(v).then(function(r2){
+          if (!r2 || (yawOf(r2) - base) * want < TURN_MIN * 0.7 || bestOf(r2.descriptor, me1) >= 0.6) return;
+          got.push(r2.descriptor); fcBar((got.length + (again ? 1 : 0)) / total);
+          if (got.length >= 2) return finish(); // 오른쪽까지 확인 → 인증
+          chime(); $('#fcWrap').className = 'ok'; setTimeout(function(){ if (faceStream) $('#fcWrap').className = ''; }, 500);
+          fcMsg('✅ 왼쪽 확인! 👉 이번엔 오른쪽으로 돌려 주세요');
+        });
+      });
+      job.then(function(fin){ if (fin === 'done' || !faceStream || finished) return; faceLoop = setTimeout(step, 0); }, function(){ faceLoop = setTimeout(step, 300); });
     })();
-    function finish(){ turnNeed(name, false); $('#fcWrap').className = 'ok'; fcBar(1); fcMsg('✅ 고마워요'); faceLearn(name, front, got); setTimeout(done, 150); }
+    var finished = false;
+    function finish(){ finished = true; turnNeed(name, false); $('#fcWrap').className = 'ok'; fcBar(1); chime(); fcMsg('✅ 오른쪽 확인! 인증됐어요'); faceLearn(name, front, got); setTimeout(done, 300); return 'done'; }
   }
   function cancel(){
     turnNeed(name, true); inlineRes = false; faceClose();
     showFail('고개를 좌우로 돌리지 않아 인증이 취소됐어요 · 다시 인증해 주세요 (정면 → 왼쪽 → 오른쪽)');
   }
 }
-
 function dist(a, b){ var s = 0; for (var i = 0; i < 128; i++) { var d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); }
 function bestOf(desc, f){ var m = 9; f.d.forEach(function(x){ m = Math.min(m, dist(desc, x)); }); return m; }
 var MATCH = 0.45, STRONG = 0.40; // 작을수록 엄격 · STRONG보다 가까우면 한 번에 통과
@@ -1701,20 +1702,30 @@ function faceIdentify(ok){
 // 등록 — 특징값 5개 모으기
 function faceEnroll(name, ok, auto){
   faceStart(name + '님 얼굴 등록', function(v){
-    var got = [], tips = ['정면을 봐 주세요', '고개를 살짝 왼쪽으로', '고개를 살짝 오른쪽으로', '살짝 위를 보세요', '다시 정면'], t0 = Date.now();
+    // 각 장면: 안내, 맞는 방향 조건 (y = yawOf: 0 정면, + 왼쪽, - 오른쪽)
+    var shots = [
+      { tip:'정면을 봐 주세요', ok:function(y){ return Math.abs(y) < 0.15; } },
+      { tip:'👈 고개를 왼쪽으로 돌려 주세요', ok:function(y){ return y > TURN_MIN; } },
+      { tip:'👉 고개를 오른쪽으로 돌려 주세요', ok:function(y){ return y < -TURN_MIN; } },
+      { tip:'살짝 위를 보세요', ok:function(y){ return Math.abs(y) < 0.25; } },
+      { tip:'다시 정면을 봐 주세요', ok:function(y){ return Math.abs(y) < 0.15; } }
+    ];
+    var got = [], t0 = Date.now(), tShot = Date.now();
+    fcMsg(shots[0].tip);
     (function step(){
       if (!faceStream) return;
-      detect(v).then(function(r){
+      detectSide(v).then(function(r){
         if (!faceStream) return;
-        if (Date.now() - t0 > 40000) { $('#fcWrap').className = 'bad'; fcMsg('얼굴을 충분히 찍지 못했어요. 밝은 곳에서 다시 해 주세요'); return; }
-        if (r && r.detection.score > 0.6) {
-          got.push(Array.prototype.slice.call(r.descriptor)); fcBar(got.length / 5);
-          if (got.length >= 5) { $('#fcWrap').className = 'ok'; fcMsg(auto ? '✅ 다 찍었어요' : '✅ 다 찍었어요. PIN으로 확인하면 저장돼요'); beep(990, .12); setTimeout(function(){ faceClose(); ok(got); }, 700); return; }
-          fcMsg(tips[got.length]);
-          faceLoop = setTimeout(step, 700); return;
+        if (Date.now() - t0 > 45000) { $('#fcWrap').className = 'bad'; fcMsg('얼굴을 충분히 찍지 못했어요. 밝은 곳에서 다시 해 주세요'); return; }
+        var sh = shots[got.length], late = Date.now() - tShot > 7000; // 7초가 지나도 방향이 안 맞으면 그냥 찍음
+        if (r && (sh.ok(yawOf(r)) || late) && (r.detection.score > 0.5 || got.length === 1 || got.length === 2)) {
+          got.push(Array.prototype.slice.call(r.descriptor)); fcBar(got.length / shots.length); tShot = Date.now();
+          if (got.length >= shots.length) { $('#fcWrap').className = 'ok'; fcMsg(auto ? '✅ 다 찍었어요' : '✅ 다 찍었어요. PIN으로 확인하면 저장돼요'); chime(); setTimeout(function(){ faceClose(); ok(got); }, 700); return; }
+          beep(990, .08); fcMsg('✅ ' + shots[got.length].tip);
+          faceLoop = setTimeout(step, 400); return;
         }
-        fcMsg(tips[got.length] + ' (얼굴을 찾는 중)');
-        faceLoop = setTimeout(step, 200);
+        fcMsg(sh.tip + (r ? '' : ' (얼굴을 찾는 중)'));
+        faceLoop = setTimeout(step, 30);
       }).catch(function(){ faceLoop = setTimeout(step, 500); });
     })();
   });
