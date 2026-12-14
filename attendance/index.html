@@ -1415,6 +1415,13 @@ function faceStart(title, cb){
   }).catch(function(){ fcMsg('⚠ 카메라를 켜지 못했어요 (권한 확인). PIN을 쓰세요'); });
 }
 var DET_OPT = null;
+// 깜빡임 확인용: 얼굴 특징값(무거움) 없이 눈 위치만 빠르게
+var LITE_OPT = null;
+function detectLite(v){
+  var fa = window.faceapi;
+  LITE_OPT = LITE_OPT || new fa.TinyFaceDetectorOptions({ inputSize:160, scoreThreshold:0.4 });
+  return fa.detectSingleFace(v, LITE_OPT).withFaceLandmarks(true);
+}
 function detect(v){
   var fa = window.faceapi;
   DET_OPT = DET_OPT || new fa.TinyFaceDetectorOptions({ inputSize:224, scoreThreshold:0.5 });
@@ -1441,8 +1448,14 @@ function faceVerify(name, ok){
     var hits = 0, t0 = Date.now(), lastD = null, live = liveTracker(), alive = false;
     (function step(){
       if (!faceStream) return;
-      detect(v).then(function(r){
+      var lite = hits >= 2 && needLive() && !alive;
+      (lite ? detectLite(v) : detect(v)).then(function(r){
         if (!faceStream) return;
+        if (lite) { // 이미 본인 확인됨 → 눈 깜빡임만 빠르게 봄
+          if (r) alive = live(r);
+          if (Date.now() - t0 > 20000) { $('#fcWrap').className = 'bad'; fcMsg('눈 깜빡임을 확인하지 못했어요. 「PIN으로」를 누르세요'); return; }
+          faceLoop = setTimeout(step, 0); return; // 깜빡임 확인되면 다음 장면에서 한 번 더 본인 확인 후 통과
+        }
         if (Date.now() - t0 > 20000) { $('#fcWrap').className = 'bad'; fcMsg(hits >= 2 ? '눈 깜빡임을 확인하지 못했어요. 「PIN으로」를 누르세요' : '얼굴을 확인하지 못했어요. 「PIN으로」를 누르세요'); return; }
         if (r && needLive() && !alive) alive = live(r);
         if (!r) { fcMsg('얼굴이 화면 가운데 오도록 해 주세요'); hits = 0; }
@@ -1470,7 +1483,7 @@ function liveTracker(){
     var yaw = (nose.x - lx) / ((rx - nose.x) || 1);
     n++; yawMin = Math.min(yawMin, yaw); yawMax = Math.max(yawMax, yaw);
     if (n <= 2) { base = Math.max(base, ear); return false; }
-    if (!closed && ear < base * 0.72) closed = true;          // 눈 감음
+    if (!closed && ear < base * 0.76) closed = true;          // 눈 감음 (반쯤 감은 것도)
     else if (closed && ear > base * 0.88) return true;         // 다시 뜸 → 깜빡임
     if (!closed) base = Math.max(ear, base * 0.97); // 눈 뜬 정도 기준 (천천히 따라감)
     return yawMax / Math.max(yawMin, 0.05) > 1.9;             // 고개를 좌우로 충분히 돌림
@@ -1483,8 +1496,14 @@ function faceIdentify(ok){
     var cand = '', hits = 0, t0 = Date.now(), lastD = null, live = liveTracker(), alive = false;
     (function step(){
       if (!faceStream) return;
-      detect(v).then(function(r){
+      var lite = hits >= 2 && needLive() && !alive;
+      (lite ? detectLite(v) : detect(v)).then(function(r){
         if (!faceStream) return;
+        if (lite) { // 이미 본인 확인됨 → 눈 깜빡임만 빠르게 봄
+          if (r) alive = live(r);
+          if (Date.now() - t0 > 20000) { $('#fcWrap').className = 'bad'; fcMsg('눈 깜빡임을 확인하지 못했어요. 「PIN으로」를 누르세요'); return; }
+          faceLoop = setTimeout(step, 0); return; // 깜빡임 확인되면 다음 장면에서 한 번 더 본인 확인 후 통과
+        }
         if (Date.now() - t0 > 20000) { $('#fcWrap').className = 'bad'; fcMsg(hits >= 2 ? '눈 깜빡임을 확인하지 못했어요. 「PIN으로」를 누르세요' : '누구인지 찾지 못했어요. 「PIN으로」를 누르세요'); return; }
         if (r && needLive() && !alive) alive = live(r);
         if (!r) { fcMsg('얼굴이 화면 가운데 오도록 해 주세요'); hits = 0; }
