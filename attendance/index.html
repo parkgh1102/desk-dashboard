@@ -607,11 +607,18 @@ function devId(){
 }
 function api(params){
   var q = Object.keys(params).map(function(k){ return k + '=' + encodeURIComponent(params[k]); }).join('&');
-  return fetch(cfg.scriptUrl + '?key=' + encodeURIComponent(cfg.key) + '&' + q).then(function(r){ return r.json(); });
+  return fetch(cfg.scriptUrl + '?key=' + encodeURIComponent(cfg.key) + '&' + q).then(apiJson);
 }
+// 서버 응답이 JSON이 아니면 무슨 응답인지 오류에 담음 (원인 찾기용)
+function apiJson(r){
+  return r.text().then(function(t){
+    try { return JSON.parse(t); } catch (e) { throw new Error('서버 응답 ' + r.status + ' · ' + t.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)); }
+  });
+}
+function errText(e){ return e && e.message ? ' (' + String(e.message).slice(0, 120) + ')' : ''; }
 function apiPost(body){
   body.key = cfg.key;
-  return fetch(cfg.scriptUrl, { method:'POST', headers:{ 'Content-Type':'text/plain;charset=utf-8' }, body:JSON.stringify(body) }).then(function(r){ return r.json(); });
+  return fetch(cfg.scriptUrl, { method:'POST', headers:{ 'Content-Type':'text/plain;charset=utf-8' }, body:JSON.stringify(body) }).then(apiJson);
 }
 function toast(t){ var el = $('#toast'); el.textContent = t; show(el, true); clearTimeout(toast.t); toast.t = setTimeout(function(){ show(el, false); }, 2800); }
 function loading(on, msg){ $('#loadMsg').textContent = msg || '불러오는 중…'; $('#loading').className = on ? 'modal open' : 'modal'; }
@@ -920,7 +927,7 @@ function selfStart(s, kind){
       $('#pinTitle').innerHTML = '<span class="nm"><i class="pav">' + esc(s.name.charAt(0)) + '</i>' + esc(s.name) + '</span><span class="ptask warn">PIN 초기화됨</span>';
       hint('초기화된 PIN ' + PIN_DEFAULT + '를 넣어 주세요'); $('#pad').className = ''; show($('#authSeg'), false);
       $('#pin').className = 'modal open'; bumpPin();
-    }).catch(function(){ loading(false); showFail('네트워크 오류 · 다시 해 주세요'); });
+    }).catch(function(e){ loading(false); console.error(e); showFail('네트워크 오류 · 다시 해 주세요' + errText(e)); });
   });
 }
 function staffPinH(name, h){ var x = byName(name); if (x) x.pinH = h; } // 바뀐 PIN은 다음 불러오기 전까지 서버가 확인
@@ -947,7 +954,7 @@ function pinNewStep(p){
       if (!j.ok) return showFail(j.error || 'PIN을 바꾸지 못했어요');
       staffPinH(s.name, null); load();
       showResultSimple('🔑', 'PIN 변경 완료', '', '<b>' + esc(s.name) + '</b>님 새 PIN으로 바꿨어요');
-    }).catch(function(){ loading(false); showFail('네트워크 오류 · 다시 해 주세요'); });
+    }).catch(function(e){ loading(false); console.error(e); showFail('네트워크 오류 · 다시 해 주세요' + errText(e)); });
     return;
   }
   // 초기 PIN → 새 PIN 정함 → 얼굴 새로 등록 → 승인 → 홈
@@ -960,7 +967,7 @@ function pinNewStep(p){
         if (!j.ok) return showFail(j.error || '승인하지 못했어요');
         staffPinH(s.name, null); faces.ver = ''; load();
         showResultSimple('✅', '승인 완료', '', '<b>' + esc(s.name) + '</b>님 새 PIN과 얼굴을 등록했어요<br>다음부터 새 PIN·얼굴로 인증해요');
-      }).catch(function(){ loading(false); showFail('네트워크 오류 · 다시 해 주세요'); });
+      }).catch(function(e){ loading(false); console.error(e); showFail('네트워크 오류 · 다시 해 주세요' + errText(e)); });
     }, true);
   });
 }
