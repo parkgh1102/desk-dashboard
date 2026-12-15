@@ -714,14 +714,17 @@ function flushQueue(){
   return flushing;
 }
 setInterval(function(){ if (qGet().length) flushQueue().then(function(){ load(); }, function(){}); }, 30e3);
+var loadedAt = 0, flipMin = 3, lastPunch = {}; // lastPunch: 이 단말기에서 방금 찍은 기록 {이름: {t, type}}
 function load(){
   if (!cfg.scriptUrl || !cfg.key) { render(); status('설정이 필요해요 · ⚙를 누르세요', true); return Promise.resolve(); }
   if (qGet().length) return flushQueue().then(load0, function(){ status('📡 인터넷 끊김 · 저장된 기록 ' + qGet().length + '건 (연결되면 자동으로 보내요)', true); render(); });
   return load0();
 }
 function load0(){
-  return api({ action:'init', device:cfg.device || '', devId:devId() }).then(function(j){
+  var ver = ''; try { ver = K ? K.version() : 'web'; } catch (e) {}
+  return api({ action:'init', device:cfg.device || '', devId:devId(), ver:ver, q:qGet().length }).then(function(j){
     if (!j.ok) throw new Error(j.error || '오류');
+    loadedAt = Date.now(); if (j.flipMin != null) flipMin = +j.flipMin;
     staff = j.staff || []; recent = j.recent || []; company = j.company || ''; nightLoaded = true;
     if (j.workStart) workStart = j.workStart; if (j.workEnd) workEnd = j.workEnd;
     adminLock = !!j.adminLock; adminNames = j.adminNames || [];
@@ -801,6 +804,7 @@ $('#seg').addEventListener('click', function(ev){ var b = ev.target.closest('[da
 function renderNames(){
   var faceFirst = hasFaces() && !pinList;
   if (faceFirst && view === 'names' && faceState === 2) camWarm();
+  if (view === 'names' && Date.now() - loadedAt > 15000) load();
   show($('#faceAny'), faceFirst); show($('#toPin'), faceFirst);
   show($('#nList'), !faceFirst); show($('#pGuide'), !faceFirst); show($('#toFace'), (hasFaces() || resetPick) && pinList);
   show($('#selfBtns'), hasFaces() && !resetPick);
@@ -1070,6 +1074,12 @@ function fastPunch(s, t, cred){
   if (op === 'out' && !working) return showFail(s.state === 'out' ? '오늘 이미 ' + (s.detail === 'early' ? '조퇴' : '퇴근') + ' 처리됐어요' : '오늘 출근 기록이 없어요');
   var type = op === 'in' ? '출근' : op === 'out' ? '퇴근' : working ? '퇴근' : '출근';
   var now = new Date(), inMe = view === 'me';
+  var auto = pmode === 'auto' && !inMe, lp = lastPunch[s.name];
+  if (auto && flipMin > 0 && lp && lp.type !== type && now - lp.t < flipMin * 60000) {
+    var left = Math.max(1, Math.ceil((flipMin * 60000 - (now - lp.t)) / 60000));
+    return showFail(s.name + '님은 방금 ' + lp.type + '했어요 (' + hm(new Date(lp.t)) + ') · 잘못 찍힌 게 아니면 ' + left + '분 뒤에 다시 하거나, 위에서 「' + type + '」을 골라 주세요');
+  }
+  lastPunch[s.name] = { t:now.getTime(), type:type };
   var pre = { name:s.name, type:type, time:hm(now), pending:true, face:!!t.face };
   if (type === '퇴근' && s.firstIn) pre.since = s.firstIn;
   showResult(pre, op, inMe);
@@ -1079,8 +1089,10 @@ function fastPunch(s, t, cred){
   if (inMe && me && me.name === s.name) { me.detail = me.state = s.state; renderMe(); }
   var q = { action:'punch', op:type === '출근' ? 'in' : 'out', device:cfg.device || '', name:s.name };
   if (cred.pin) q.pin = cred.pin; else q.face = '1';
+  if (auto) q.auto = '1';
   api(q).then(function(j){
-    if (!j.ok) { closeResult(false); showFail('기록하지 못했어요 · ' + (j.error || '오류')); load(); return; }
+    if (!j.ok) { delete lastPunch[s.name]; closeResult(false); showFail(j.recent ? s.name + '님 · ' + j.error : '기록하지 못했어요 · ' + (j.error || '오류')); load(); return; }
+    if (j.missPrev) setTimeout(function(){ toast('⚠ ' + s.name + '님 ' + j.missPrev.date + ' 퇴근 기록이 없어요 · 관리자에게 알려 주세요'); }, 1200);
     if (j.type && j.type !== pre.type) { closeResult(false); showFail(pre.type + ' 기록이 되지 않았어요 · 지금 ' + j.type + ' 상태예요. 다시 해 주세요'); load(); return; }
     j.face = pre.face; fillResult(j, op);
     load(); if (inMe) refreshMe();
@@ -1860,6 +1872,15 @@ function renderAdmin(msg){
     return '<div class="adr"><span class="nm"><i class="adav">' + esc(x.name.charAt(0)) + '</i>' + esc(x.name) + '</span><span class="tags">' + x.days.map(function(d){
       return '<span class="tg ' + (d.reason ? '휴가' : '조퇴') + '" style="' + (d.reason ? '' : 'background:var(--red2);color:var(--red)') + '">' + esc(d.d.slice(5).replace('-', '/')) + '(' + esc(d.wd) + ') ' + (d.reason ? esc(d.reason) : '사유 없음') + '</span>';
     }).join('') + '</span></div>';
+  }).join('') + '</div>';
+  // 단말기 상태: 마지막 연결 · 앱 버전 · 인터넷이 끊겨 저장해 둔 기록
+  var devs = (j.devices || []).slice().sort(function(a, b){ return String(a.name).localeCompare(String(b.name)); });
+  if (devs.length) h += '<div class="ads" id="adDev"><h3>📟 단말기 상태 <span class="cnt">' + devs.filter(function(d){ return d.min < 15; }).length + '/' + devs.length + ' 켜짐</span><em>5분마다 연결 확인</em></h3>' + devs.map(function(d){
+    var on = d.min < 15, ago = d.min < 1 ? '방금' : d.min < 60 ? d.min + '분 전' : d.min < 1440 ? Math.floor(d.min / 60) + '시간 전' : Math.floor(d.min / 1440) + '일 전';
+    return '<div class="adr"><span class="nm"><i class="adav ' + (on ? 'in' : '') + '">' + (on ? '✓' : '!') + '</i>' + esc(d.name) + '</span><span class="tags">' +
+      '<span class="tg" style="' + (on ? '' : 'background:var(--red2);color:var(--red)') + '">' + (on ? '연결됨 · ' : '연결 끊김 · ') + ago + '</span>' +
+      (d.ver ? '<span class="tg">앱 ' + esc(d.ver) + '</span>' : '') +
+      (d.q ? '<span class="tg" style="background:var(--red2);color:var(--red)">📡 보내지 못한 기록 ' + d.q + '건</span>' : '') + '</span></div>';
   }).join('') + '</div>';
   h += '<div class="ads g"><h3>📄 근무 확인서 · 엑셀</h3><div class="adr"><span class="tags"><span class="none">지난 달 근태 요약과 사람별 근무 확인서(PDF)를 요약 메일 주소로 보내요</span></span><span class="ctl"><button type="button" class="p" data-ad="mail">📧 메일로 보내기</button></span></div>' +
     '<div class="adr"><span class="tags"><span class="none">이번 달 사람별 근무 시간·연장·야간·휴일·수당을 엑셀 파일로 메일 보내요</span></span><span class="ctl"><button type="button" class="p" data-ad="csv">📊 엑셀로 보내기</button></span></div></div>';

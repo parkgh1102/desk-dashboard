@@ -30,6 +30,7 @@ const DEFAULT_SETTINGS = [
   ['휴일 가산율(8시간 이내)', 1.5, '주말·휴일 근무'],
   ['휴일 가산율(8시간 초과)', 2.0, ''],
   ['중복 기록 무시(분)', 2, '같은 사람이 이 시간 안에 다시 찍으면 무시'],
+  ['반대 기록 막기(분)', 3, '자동 모드에서 출근(퇴근) 직후 이 시간 안에 다시 인증하면 반대로 찍지 않음 (카메라 앞에 그대로 있을 때 잘못 찍히는 것 막기). 0이면 끔'],
   ['요약 메일 받을 주소', '', '매달 1일 아침 지난달 근태 요약을 보낼 주소. 비우면 이 스크립트 주인 메일, 여러 명은 쉼표로, "끔"이면 안 보냄'],
   ['관리자 PIN', '', '단말기 ⚙(설정·관리자 화면)를 열 때 묻는 숫자 4자리. 비우면 누구나 열 수 있어요'],
   ['관리자 이름', '', '얼굴 인증으로 ⚙(관리자 화면)를 열 수 있는 직원 이름 — 쉼표로 여러 명 (얼굴 등록이 되어 있어야 함)'],
@@ -104,6 +105,7 @@ function settings_() {
     hol8: num('휴일 가산율(8시간 이내)', 1.5),
     holOver: num('휴일 가산율(8시간 초과)', 2.0),
     dup: num('중복 기록 무시(분)', 2),
+    flip: num('반대 기록 막기(분)', 3),
     mailTo: String(s['요약 메일 받을 주소'] || '').trim(),
     adminPin: pin_(s['관리자 PIN']),
     adminNames: String(s['관리자 이름'] || '').split(/[,，\s]+/).map(x => x.trim()).filter(Boolean),
@@ -279,14 +281,16 @@ function absentReason_(p) {
 
 // 단말기 연결 기록 (5분에 한 번만 저장)
 // 단말기 살아 있음 기록. id(단말기마다 고유)가 있으면 이름이 바뀌어도 같은 단말기로 봄
-function heartbeat_(device, id) {
+function heartbeat_(device, id, ver, q) {
   device = String(device || '').trim().slice(0, 30);
+  ver = String(ver || '').slice(0, 12); q = Math.max(0, Math.min(999, +q || 0));
   id = String(id || '').replace(/[^\w-]/g, '').slice(0, 40);
   if (!device) return;
   const k = id ? 'id:' + id : device;
   const cache = CacheService.getScriptCache();
-  if (cache.get('hbw_' + k + '|' + device)) return; // 이름이 바뀌면 바로 반영
-  cache.put('hbw_' + k + '|' + device, '1', 280);
+  const ck = 'hbw_' + k + '|' + device + '|' + ver + '|' + q;
+  if (cache.get(ck)) return; // 이름·버전·저장 기록 수가 바뀌면 바로 반영
+  cache.put(ck, '1', 280);
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(3000)) return;
   try {
@@ -295,7 +299,7 @@ function heartbeat_(device, id) {
     if (id) {
       // 예전 방식(이름으로만 기록)과 같은 이름은 정리
       Object.keys(hb).forEach(x => { if (typeof hb[x] === 'string') delete hb[x]; });
-      hb[k] = { n: device, t: new Date().toISOString() };
+      hb[k] = { n: device, t: new Date().toISOString(), v: ver, q: q };
     } else hb[k] = new Date().toISOString();
     props.setProperty('HB', JSON.stringify(hb));
   } finally { lock.releaseLock(); }
@@ -304,7 +308,7 @@ function devices_() {
   const hb = JSON.parse(PropertiesService.getScriptProperties().getProperty('HB') || '{}'), now = Date.now();
   return Object.keys(hb).map(k => {
     const v = hb[k], name = typeof v === 'string' ? k : v.n, last = typeof v === 'string' ? v : v.t;
-    return { name: name, last: last, min: Math.round((now - new Date(last).getTime()) / 60000) };
+    return { name: name, last: last, min: Math.round((now - new Date(last).getTime()) / 60000), ver: (typeof v === 'object' && v.v) || '', q: (typeof v === 'object' && v.q) || 0 };
   }).filter(d => d.min < 3 * 1440); // 3일 넘게 안 보인 단말기는 치움
 }
 
@@ -358,7 +362,7 @@ function clock_(d) { return Utilities.formatDate(d, TZ, 'HH:mm'); }
 /* ---------- 단말기 API ---------- */
 function init_(p) {
   p = p || {};
-  heartbeat_(p.device, p.devId);
+  heartbeat_(p.device, p.devId, p.ver, p.q);
   try { applyDue_(false); } catch (_) {}
   const now = new Date(), today = day_(now);
   const all = recent_(1500);
@@ -370,7 +374,7 @@ function init_(p) {
   const out = {
     ok: true,
     company: st.company,
-    workStart: st.start, workEnd: st.end, adminLock: !!st.adminPin || st.adminNames.length > 0, adminNames: st.adminNames,
+    workStart: st.start, workEnd: st.end, flipMin: st.flip, adminLock: !!st.adminPin || st.adminNames.length > 0, adminNames: st.adminNames,
     dayKind: kind,
     now: now.toISOString(),
     notices: notices_(now),
@@ -474,6 +478,11 @@ function punch_(p) {
     if (last && last.type === want && now - last.t < st.dup * 60000) {
       return { ok: true, dup: true, name: name, type: last.type, time: clock_(last.t) };
     }
+    // 자동 모드: 방금 출근(퇴근)한 사람이 바로 다시 인증되면 반대로 찍지 않음 (다른 단말기에서 찍힌 것도)
+    if (!queued && String(p.auto || '') === '1' && st.flip > 0 && last && last.type !== want && (last.type === '출근' || last.type === '퇴근') && now - last.t < st.flip * 60000) {
+      const left = Math.max(1, Math.ceil((st.flip * 60000 - (now - last.t)) / 60000));
+      return { ok: false, recent: true, name: name, type: last.type, time: clock_(last.t), error: '방금 ' + last.type + '했어요 (' + clock_(last.t) + ') · 잘못 찍힌 게 아니면 ' + left + '분 뒤에 다시 해 주세요' };
+    }
     let type = last && last.type === '출근' ? '퇴근' : '출근';
     if (op === 'in') {
       if (last && last.type === '출근') return { ok: false, error: '이미 ' + (last.note === '외근' ? '외근' : '근무') + ' 중이에요 (' + clock_(last.t) + ' 출근)' };
@@ -495,6 +504,11 @@ function punch_(p) {
     } else {
       const m = minOfDay_(now);
       if (kindOf_(now, st) !== 'holiday' && m > st.start && !mine.length) res.lateMin = m - st.start;
+      // 오늘 첫 출근인데 지난 근무일 마지막 기록이 출근이면 → 그날 퇴근을 안 찍음
+      if (!mine.length) {
+        const prev = recent_(800).filter(r => r.name === name && day_(r.t) < day_(now)).pop();
+        if (prev && prev.type === '출근' && now - prev.t < 7 * 864e5) res.missPrev = { date: Utilities.formatDate(prev.t, TZ, 'M/d'), in: clock_(prev.t) };
+      }
     }
     return res;
   } finally {
@@ -1264,7 +1278,8 @@ function adminData_(p) {
     missing: missingOuts_(all, now),
     forgot: forgotOuts_(now, all),
     absent: staff.map(s => ({ name: s.name, days: absentDays_(s.name, now, all) })).filter(x => x.days.length),
-    workEnd: hhmm_(st.end)
+    workEnd: hhmm_(st.end),
+    devices: devices_()
   };
 }
 // 관리자 고치기: in/out/undo (오늘), fixout (지난 날 퇴근 넣기), mail (지난 달 확인서 메일)
