@@ -36,6 +36,7 @@ adb -s $Ip install -r -g $Apk
 if ($LASTEXITCODE -ne 0) { throw '설치 실패. 위 오류 메시지를 확인하세요.' }
 
 adb -s $Ip shell pm grant $pkg android.permission.CAMERA 2>$null
+adb -s $Ip shell pm grant $pkg android.permission.WRITE_SECURE_SETTINGS 2>$null   # 재부팅 뒤 무선 디버깅 다시 켜기 (원격 점검)
 adb -s $Ip shell appops set $pkg REQUEST_INSTALL_PACKAGES allow 2>$null   # 앱 스스로 업데이트 허용
 adb -s $Ip shell appops set $pkg SYSTEM_ALERT_WINDOW allow 2>$null        # 업데이트·재부팅 뒤 자동으로 다시 열기
 adb -s $Ip shell cmd package set-home-activity "$pkg/.MainActivity" 2>$null

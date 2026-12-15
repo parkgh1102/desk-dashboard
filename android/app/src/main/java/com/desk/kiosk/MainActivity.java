@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
     TextToSpeech tts;
     boolean ttsReady = false;
     final Handler ui = new Handler(Looper.getMainLooper());
+    final Runnable adbKeeper = new Runnable() { public void run() { BootReceiver.keepWifiAdb(MainActivity.this); ui.postDelayed(this, 5 * 60000); } };
     boolean showingError = false;
     int cornerTaps = 0;
     long cornerFirst = 0;
@@ -61,6 +62,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        ui.postDelayed(adbKeeper, 60000);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
@@ -148,6 +150,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        BootReceiver.keepWifiAdb(this); // 와이파이가 늦게 붙어 부팅 때 못 켰으면 여기서 다시
         hideBars();
         // 음성 엔진을 새로 설치하고 돌아온 경우 (준비 중일 땐 건드리지 않음 — 중간에 끊으면 실패로 끝남)
         if (!"ok".equals(ttsState) && !"init".equals(ttsState) && System.currentTimeMillis() - ttsAt > 10000) initTts();

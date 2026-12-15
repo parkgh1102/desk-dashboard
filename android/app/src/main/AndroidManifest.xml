@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 업데이트·재부팅 뒤 스스로 다시 열리기 위해 (adb로 허용) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 재부팅 뒤 무선 디버깅 다시 켜기 (adb pm grant로만 받을 수 있는 권한 · 원격 점검용) -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
 
