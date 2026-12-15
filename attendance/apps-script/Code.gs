@@ -1283,6 +1283,29 @@ function adminData_(p) {
   };
 }
 // 관리자 고치기: in/out/undo (오늘), fixout (지난 날 퇴근 넣기), mail (지난 달 확인서 메일)
+// 운영 시작 전 테스트 기록 정리: 기록·미출근 사유·예약 탭을 '백업 날짜' 탭으로 복사한 뒤 머리줄만 남기고 비움
+// (직원·PIN·얼굴·설정·근무표·공지는 그대로) · 한 번만 됨 (다시 하려면 스크립트 속성 WIPE_DONE 삭제)
+function wipeTest_(p) {
+  if (String(p.confirm || '') !== '테스트 기록 초기화') return { ok: false, error: '확인 문구가 맞지 않아요' };
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('WIPE_DONE')) return { ok: false, error: '이미 초기화했어요 (' + props.getProperty('WIPE_DONE') + ')' };
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const ss = book_(), stamp = Utilities.formatDate(new Date(), TZ, 'MMdd HHmm'), out = {};
+    absentSheet_(); resvSheet_();
+    ['기록', '미출근 사유', '예약'].forEach(n => {
+      const sh = ss.getSheetByName(n); if (!sh) return;
+      const rows = Math.max(0, sh.getLastRow() - 1);
+      out[n] = rows;
+      if (!rows) return;
+      sh.copyTo(ss).setName('백업 ' + stamp + ' ' + n);
+      sh.getRange(2, 1, rows, sh.getLastColumn()).clearContent();
+    });
+    props.getKeys().forEach(k => { if (/^FORGOT_/.test(k)) props.deleteProperty(k); });
+    props.setProperty('WIPE_DONE', stamp);
+    return { ok: true, cleared: out, backup: '백업 ' + stamp };
+  } finally { lock.releaseLock(); }
+}
 function adminOp_(p) {
   const bad = adminAuth_(p);
   if (bad) return bad;
@@ -1292,6 +1315,7 @@ function adminOp_(p) {
     const to = sendSummaryMail_(Utilities.formatDate(d, TZ, 'yyyy-MM'), false);
     const r = adminData_(p); r.result = { ok: !!to, msg: to ? '지난 달 요약·근무 확인서를 메일로 보냈어요' : '메일 받을 주소가 꺼져 있어요' }; return r;
   }
+  if (op === 'wipe') return wipeTest_(p); // 운영 시작 전 테스트 기록 한 번만 정리
   if (op === 'csv') { // 이번 달(또는 month=yyyy-MM) 근무 엑셀(CSV) 메일
     const month = /^\d{4}-\d{2}$/.test(String(p.month || '')) ? String(p.month) : Utilities.formatDate(new Date(), TZ, 'yyyy-MM');
     const to = mailRecipients_(settings_());
