@@ -267,6 +267,9 @@ input,select{font:inherit;color:var(--text)}
 /* 휴가·외근 창 위에 인증·결과 창이 뜨게 */
 #pin,#choose{z-index:11}
 #result,#loading{z-index:13}
+/* 설정·관리자 창: 위에 붙이고 높이 고정 (키보드가 올라와도 창이 위아래로 움직이지 않게) */
+#settings,#admin{align-items:flex-start;padding-top:1rem}
+#settings .sheet,#admin .sheet{max-height:calc(var(--fullH,100vh) - 2rem);overscroll-behavior:contain}
 #ask{z-index:14}
 .askBtns{display:flex;gap:.6rem;margin-top:1.2rem}.askBtns button{flex:1;padding:1rem;border-radius:1rem;border:0;font-size:1.15rem;font-weight:700;background:#e8edf5}.askBtns button.pri{background:var(--blue);color:#fff}
 .askBody ul,#askBody ul{margin:.4rem 0;padding-left:1.2rem}#askBody .ntc{background:#fff;border-radius:.8rem;padding:.7rem .9rem;margin:.4rem 0;box-shadow:0 1px 4px rgba(20,40,80,.08)}
@@ -726,6 +729,9 @@ function flushQueue(){
   return flushing;
 }
 setInterval(function(){ if (qGet().length) flushQueue().then(function(){ load(); }, function(){}); }, 30e3);
+// 화면 높이를 처음 한 번 고정 (키보드가 뜰 때 줄어든 높이는 무시)
+function setFullH(){ var a = document.activeElement, t = a && a.tagName; if (!/INPUT|SELECT|TEXTAREA/.test(t || '')) document.documentElement.style.setProperty('--fullH', innerHeight + 'px'); }
+setFullH(); addEventListener('resize', setFullH);
 var loadedAt = 0, flipMin = 3, voiceOn = true, lastPunch = {}, noticeList = [], noticeKeys = [], noticeAck = {};
 // 묻기 창: okText만 주면 확인 하나, noText도 주면 두 개 · cb(true/false) · sec초 뒤 저절로 닫힘(아니요로)
 var askT = null;
@@ -1890,7 +1896,7 @@ $('#adBody').addEventListener('change', function(ev){
   api(Object.assign({ action:'adminData', date:adDay }, adminCred)).then(function(j){ loading(false); if (j.ok) { adData = j; renderAdmin(''); } else showFail(j.error || '불러오지 못했어요'); })
     .catch(function(){ loading(false); showFail('네트워크 오류'); });
 });
-function openAdmin(j){ adData = j; adEdit = ''; adDay = ''; $('#settings').className = 'modal'; renderAdmin(''); $('#admin').className = 'modal open'; }
+function openAdmin(j){ adData = j; adEdit = ''; adDay = ''; $('#settings').className = 'modal'; renderAdmin(''); $('#admin').className = 'modal open'; $('#admin .sheet').scrollTop = 0; }
 function closeAdmin(){ $('#admin').className = 'modal'; adData = null; }
 $('#adClose').onclick = closeAdmin;
 $('#adSet').onclick = function(){ closeAdmin(); openSettings(); };
@@ -1901,6 +1907,11 @@ $('#toAdmin').onclick = function(){
 };
 var TYPE_ICON = { '출근':'☀️', '퇴근':'🌙', '휴가':'🌴' };
 function renderAdmin(msg){
+  var sc = $('#admin .sheet'), keep = sc ? sc.scrollTop : 0;
+  renderAdmin0(msg);
+  if (sc) sc.scrollTop = keep;
+}
+function renderAdmin0(msg){
   var j = adData, h = '';
   var forgot = j.forgot || [], missing = j.missing || [], absent = j.absent || [], staffL = j.staff || [];
   var onCnt = staffL.filter(function(x){ return x.state === 'in' || x.state === 'field'; }).length;
@@ -1964,7 +1975,7 @@ function renderAdmin(msg){
   }).join('') + '</div>';
   // 월 마감
   var cm = j.closed ? +j.closed.slice(5) : 0, lm = new Date(); lm.setDate(1); lm.setMonth(lm.getMonth() - 1);
-  h += '<div class="ads g" id="adClose"><h3>🔒 월 마감 <span class="cnt">' + (cm ? j.closed.slice(0, 4) + '년 ' + cm + '월까지' : '안 함') + '</span><em>마감한 달 기록은 고치거나 지울 수 없어요</em></h3><div class="adr"><span class="tags"><span class="none">' +
+  h += '<div class="ads g" id="adMonth"><h3>🔒 월 마감 <span class="cnt">' + (cm ? j.closed.slice(0, 4) + '년 ' + cm + '월까지' : '안 함') + '</span><em>마감한 달 기록은 고치거나 지울 수 없어요</em></h3><div class="adr"><span class="tags"><span class="none">' +
     (cm ? cm + '월까지 잠겨 있어요. 급여 정산이 끝나면 다음 달도 마감하세요' : '급여 정산이 끝나면 지난달을 마감해 두세요') + '</span></span><span class="ctl">' +
     (j.closed !== lm.getFullYear() + '-' + pad2(lm.getMonth() + 1) ? '<button type="button" class="p" data-ad="close" data-arm="한 번 더 누르면 마감">' + (lm.getMonth() + 1) + '월까지 마감</button>' : '') +
     (cm ? '<button type="button" data-ad="unclose" data-arm="한 번 더 누르면 풀기">마감 풀기</button>' : '') + '</span></div></div>';
