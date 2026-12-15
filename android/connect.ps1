@@ -6,7 +6,6 @@ $found = adb mdns services | Select-String '_adb-tls-connect' | ForEach-Object {
 if (-not $found) { Write-Host '찾은 단말기가 없어요. 단말기의 무선 디버깅이 켜져 있는지, 같은 와이파이인지 확인하세요.' -ForegroundColor Yellow; exit 1 }
 foreach ($a in $found) {
   adb connect $a | Out-Null
-  $name = adb -s $a shell "am start -W -n com.desk.kiosk/.MainActivity >/dev/null 2>&1; getprop net.hostname" 2>$null
   Write-Host ("연결됨: " + $a)
 }
 adb devices -l
