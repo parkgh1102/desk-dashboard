@@ -1291,7 +1291,11 @@ function renderMe(){
   }).join('') : '<div class="rv"><span><small>예약이 없어요. 외근·휴가·반차를 누르면 날짜를 정할 수 있어요</small></span></div>');
   renderAbs(j);
   var m = +String(j.month || '').slice(5) || (new Date().getMonth() + 1);
-  var cells = [['근무일', (j.days || 0) + '일'], ['연장', durS(j.otMin)], ['야간', durS(j.nightMin)], ['휴일 근무', durS(j.holMin)],
+  // 이번 주(월~오늘) 근무: 일별 기록에서
+  var mon = new Date(); mon.setHours(0, 0, 0, 0); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+  var monS = mon.getFullYear() + '-' + pad2(mon.getMonth() + 1) + '-' + pad2(mon.getDate());
+  var weekMin = (j.daily || []).filter(function(x){ return x.d >= monS; }).reduce(function(t, x){ return t + (x.work || 0); }, 0) + (j.todayWorkMin && !j.lastOut ? j.todayWorkMin : 0);
+  var cells = [['총 근무', durS(j.workMin)], ['이번 주', durS(weekMin) + (weekMin > 48 * 60 ? ' ⚠' : ''), weekMin > 48 * 60], ['근무일', (j.days || 0) + '일'], ['평균 출근', j.avgIn || '-'], ['연장', durS(j.otMin)], ['야간', durS(j.nightMin)], ['휴일 근무', durS(j.holMin)],
     ['지각', (j.late || 0) + '번', j.late > 0], ['조퇴', (j.early || 0) + '번', j.early > 0], ['퇴근 누락', (j.miss || 0) + '번', j.miss > 0],
     ['미출근', (j.absent || []).length + '일', (j.absent || []).length > 0]];
   if (j.hasWage) cells.push(['추가 수당', (j.pay || 0).toLocaleString() + '원']);
@@ -1635,7 +1639,7 @@ function faceVerify(name, ok){
   var me1 = faces.list.filter(function(f){ return f.name === name; })[0];
   if (!me1) { toast('등록된 얼굴이 없어요'); return; }
   faceStart(name + '님 확인', function(v){
-    var hits = 0, t0 = Date.now(), lastD = null, live = liveTracker(), alive = false;
+    var hits = 0, t0 = Date.now(), lastD = null, live = liveTracker(), alive = false, minD = 9, seen = 0;
     (function step(){
       if (!faceStream) return;
       var lite = hits >= 2 && needLive() && !alive;
@@ -1646,11 +1650,11 @@ function faceVerify(name, ok){
           if (Date.now() - t0 > 20000) { $('#fcWrap').className = 'bad'; fcMsg('눈 깜빡임을 확인하지 못했어요. 「PIN으로」를 누르세요'); return; }
           faceLoop = setTimeout(step, 0); return; // 깜빡임 확인되면 다음 장면에서 한 번 더 본인 확인 후 통과
         }
-        if (Date.now() - t0 > 20000) { $('#fcWrap').className = 'bad'; fcMsg(hits >= 2 ? '눈 깜빡임을 확인하지 못했어요. 「PIN으로」를 누르세요' : '얼굴을 확인하지 못했어요. 「PIN으로」를 누르세요'); return; }
+        if (Date.now() - t0 > 20000) { $('#fcWrap').className = 'bad'; fcMsg(hits >= 2 ? '눈 깜빡임을 확인하지 못했어요. 「PIN으로」를 누르세요' : '얼굴을 확인하지 못했어요. 「PIN으로」를 누르세요'); faceFailLog('verify', name, minD, seen); return; }
         if (r && needLive() && !alive) alive = live(r);
         if (!r) { fcMsg('얼굴이 화면 가운데 오도록 해 주세요'); hits = 0; }
         else {
-          var d = bestOf(r.descriptor, me1);
+          var d = bestOf(r.descriptor, me1); seen++; if (d < minD) minD = d;
           if (d < MATCH) { hits += d < STRONG ? 2 : 1; fcBar(hits / 2); fcMsg('확인 중…'); lastD = r.descriptor; }
           else { hits = 0; fcBar(0); fcMsg('다른 사람으로 보여요. 정면을 봐 주세요'); }
           if (hits >= 2 && needLive() && !alive) { fcBar(.7); fcMsg('👀 눈을 한 번 깜빡여 주세요'); }
@@ -1683,11 +1687,17 @@ function liveTracker(){
     return yawMax / Math.max(yawMin, 0.05) > 1.9;             // 고개를 좌우로 충분히 돌림
   };
 }
-function needLive(){ return false; } // 눈 깜빡임 확인 끔 (얼굴만 보이면 바로 인증)
+function needLive(){ return false; }
+// 얼굴 인증 실패(20초 안에 못 찾음)를 서버에 남김 → 관리자 화면에서 자주 실패하는 사람에게 다시 등록 권하기
+// name: 누구로 시도했는지(모르면 가장 가까운 사람) · d: 가장 가까웠던 거리 · seen: 얼굴이 보인 장면 수
+function faceFailLog(kind, name, d, seen){
+  if (!seen) return; // 카메라 앞에 아무도 없었으면 기록 안 함
+  api({ action:'faceFail', kind:kind, name:name || '', d:d < 9 ? d.toFixed(3) : '', seen:seen, device:cfg.device || '' }).catch(function(){});
+} // 눈 깜빡임 확인 끔 (얼굴만 보이면 바로 인증)
 function faceIdentify(ok){
   if (!faces.list.length) { toast('등록된 얼굴이 없어요'); return; }
   faceStart('얼굴로 인증', function(v){
-    var cand = '', hits = 0, t0 = Date.now(), lastD = null, live = liveTracker(), alive = false;
+    var cand = '', hits = 0, t0 = Date.now(), lastD = null, live = liveTracker(), alive = false, near = { n:'', d:9 }, seen = 0;
     (function step(){
       if (!faceStream) return;
       var lite = hits >= 2 && needLive() && !alive;
@@ -1698,12 +1708,12 @@ function faceIdentify(ok){
           if (Date.now() - t0 > 20000) { $('#fcWrap').className = 'bad'; fcMsg('눈 깜빡임을 확인하지 못했어요. 「PIN으로」를 누르세요'); return; }
           faceLoop = setTimeout(step, 0); return; // 깜빡임 확인되면 다음 장면에서 한 번 더 본인 확인 후 통과
         }
-        if (Date.now() - t0 > 20000) { $('#fcWrap').className = 'bad'; fcMsg(hits >= 2 ? '눈 깜빡임을 확인하지 못했어요. 「PIN으로」를 누르세요' : '누구인지 찾지 못했어요. 「PIN으로」를 누르세요'); return; }
+        if (Date.now() - t0 > 20000) { $('#fcWrap').className = 'bad'; fcMsg(hits >= 2 ? '눈 깜빡임을 확인하지 못했어요. 「PIN으로」를 누르세요' : '누구인지 찾지 못했어요. 「PIN으로」를 누르세요'); faceFailLog('identify', near.d < 0.6 ? near.n : '', near.d, seen); return; }
         if (r && needLive() && !alive) alive = live(r);
         if (!r) { fcMsg('얼굴이 화면 가운데 오도록 해 주세요'); hits = 0; }
         else {
           var sc = faces.list.map(function(f){ return { n:f.name, d:bestOf(r.descriptor, f) }; }).sort(function(a, b){ return a.d - b.d; });
-          var b0 = sc[0], b1 = sc[1];
+          var b0 = sc[0], b1 = sc[1]; seen++; if (b0.d < near.d) near = { n:b0.n, d:b0.d };
           if (b0.d < MATCH && (!b1 || b1.d - b0.d > 0.06)) {
             var add = b0.d < STRONG ? 2 : 1;
             hits = cand === b0.n ? hits + add : add; cand = b0.n; lastD = r.descriptor; fcBar(hits / 2); fcMsg(b0.n + '님 맞나요? 확인 중…');
@@ -1882,6 +1892,21 @@ function renderAdmin(msg){
       return '<span class="tg ' + (d.reason ? '휴가' : '조퇴') + '" style="' + (d.reason ? '' : 'background:var(--red2);color:var(--red)') + '">' + esc(d.d.slice(5).replace('-', '/')) + '(' + esc(d.wd) + ') ' + (d.reason ? esc(d.reason) : '사유 없음') + '</span>';
     }).join('') + '</span></div>';
   }).join('') + '</div>';
+  // 얼굴 인증이 자주 안 되는 사람 (최근 7일)
+  var ff = j.faceFails || [];
+  if (ff.length) h += '<div class="ads o" id="adFace"><h3>😕 얼굴 인증이 잘 안 되는 사람 <span class="cnt">' + ff.length + '</span><em>최근 7일 · 3번 넘으면 내 근무에서 얼굴 다시 등록을 권해 주세요</em></h3>' + ff.map(function(x){
+    return '<div class="adr"><span class="nm"><i class="adav">' + esc((x.name || '?').charAt(0)) + '</i>' + esc(x.name || '누군지 모름') + '</span><span class="tags">' +
+      '<span class="tg" style="' + (x.n >= 3 ? 'background:var(--red2);color:var(--red)' : '') + '">실패 ' + x.n + '번</span><span class="tg">마지막 ' + esc(x.last) + '</span>' +
+      (x.d ? '<span class="tg">닮은 정도 ' + Math.max(0, Math.round((1 - x.d) * 100)) + '%</span>' : '') + (x.name ? '' : '<span class="none">등록 안 된 사람이거나 얼굴이 많이 달라졌을 수 있어요</span>') + '</span>' +
+      '<span class="ctl"><button type="button" data-ad="ffclear" data-n="' + esc(x.name || '') + '">지우기</button></span></div>';
+  }).join('') + '</div>';
+  // 공휴일 점검 (휴일 탭)
+  if (j.holidays) {
+    var hy = j.holidays;
+    h += '<div class="ads p" id="adHol"><h3>📅 ' + hy.year + '년 휴일 <span class="cnt">' + hy.list.length + '일</span><em>휴일 탭 · 빠진 날은 시트 휴일 탭에 직접 넣어요</em></h3><div class="adr"><span class="tags">' +
+      hy.list.map(function(x){ return '<span class="tg 휴가">' + esc(x.d.slice(5).replace('-', '/')) + ' ' + esc(x.name) + '</span>'; }).join('') + (hy.list.length ? '' : '<span class="none">아직 없어요 · 「공휴일 다시 가져오기」를 누르세요</span>') +
+      '</span><span class="ctl"><button type="button" class="p" data-ad="holi">공휴일 다시 가져오기</button></span></div></div>';
+  }
   // 단말기 상태: 마지막 연결 · 앱 버전 · 인터넷이 끊겨 저장해 둔 기록
   var devs = (j.devices || []).slice().sort(function(a, b){ return String(a.name).localeCompare(String(b.name)); });
   if (devs.length) h += '<div class="ads" id="adDev"><h3>📟 단말기 상태 <span class="cnt">' + devs.filter(function(d){ return d.min < 15; }).length + '/' + devs.length + ' 켜짐</span><em>5분마다 연결 확인</em></h3>' + devs.map(function(d){
@@ -1892,7 +1917,8 @@ function renderAdmin(msg){
       (d.q ? '<span class="tg" style="background:var(--red2);color:var(--red)">📡 보내지 못한 기록 ' + d.q + '건</span>' : '') + '</span></div>';
   }).join('') + '</div>';
   h += '<div class="ads g"><h3>📄 근무 확인서 · 엑셀</h3><div class="adr"><span class="tags"><span class="none">지난 달 근태 요약과 사람별 근무 확인서(PDF)를 요약 메일 주소로 보내요</span></span><span class="ctl"><button type="button" class="p" data-ad="mail">📧 메일로 보내기</button></span></div>' +
-    '<div class="adr"><span class="tags"><span class="none">이번 달 사람별 근무 시간·연장·야간·휴일·수당을 엑셀 파일로 메일 보내요</span></span><span class="ctl"><button type="button" class="p" data-ad="csv">📊 엑셀로 보내기</button></span></div></div>';
+    '<div class="adr"><span class="tags"><span class="none">이번 달 사람별 근무 시간·연장·야간·휴일·수당을 엑셀 파일로 메일 보내요</span></span><span class="ctl"><button type="button" class="p" data-ad="csv">📊 엑셀로 보내기</button></span></div>' +
+    '<div class="adr"><span class="tags"><span class="none">지난주 사람별 근무·연장·지각·퇴근 누락 요약 (월요일 아침 8시에 자동으로도 가요)</span></span><span class="ctl"><button type="button" class="p" data-ad="weekly">📋 주간 요약 보내기</button></span></div></div>';
   $('#adBody').innerHTML = h;
 }
 $('#adBody').addEventListener('click', function(ev){
@@ -1914,7 +1940,7 @@ $('#adBody').addEventListener('click', function(ev){
     q.row = b.getAttribute('data-row'); q.ts = b.getAttribute('data-ts');
     if (op === 'edit') { var ty = $('#adBody').querySelector('[data-ty="e"]'); if (ty) q.type = ty.value; if (!q.time) return; }
   }
-  b.disabled = true; b.textContent = op === 'mail' || op === 'csv' ? '보내는 중…' : '처리 중…';
+  b.disabled = true; b.textContent = op === 'mail' || op === 'csv' || op === 'weekly' ? '보내는 중…' : '처리 중…';
   loading(true, op === 'mail' ? '근무 확인서 메일 보내는 중…' : op === 'csv' ? '근무 엑셀 메일 보내는 중…' : '처리 중…');
   api(q).then(function(j){
     loading(false);
@@ -1923,7 +1949,7 @@ $('#adBody').addEventListener('click', function(ev){
     if ((op === 'edit' || op === 'del') && j.ok) adEdit = '';
     var msg = !j.ok ? '⚠ ' + (j.error || '처리 실패') : r.msg ? (r.ok ? '✅ ' : '⚠ ') + r.msg : '✅ ' + name + ' ' + (r.undone ? '마지막 기록 취소' : (r.type || '') + ' ' + (r.time || ''));
     renderAdmin(msg);
-    var isMail = op === 'mail' || op === 'csv';
+    var isMail = op === 'mail' || op === 'csv' || op === 'weekly';
     if (isMail && j.ok && r.ok) { showResultSimple(op === 'csv' ? '📊' : '📧', '메일 보냈어요', '', esc(r.msg)); resHome = false; startResultTimer(3); }
     else if (!j.ok || (isMail && !r.ok)) showFail(msg.replace(/^⚠ /, ''));
     else toast(msg);

@@ -36,6 +36,7 @@ const DEFAULT_SETTINGS = [
   ['관리자 이름', '', '얼굴 인증으로 ⚙(관리자 화면)를 열 수 있는 직원 이름 — 쉼표로 여러 명 (얼굴 등록이 되어 있어야 함)'],
   ['단말기 꺼짐 알림(분)', 30, '단말기가 이 시간 넘게 연결되지 않으면 요약 메일 주소로 알림 (다시 켜지면 한 번 더 알림). 0이면 끔'],
   ['출퇴근 음성 인사', '켬', '출퇴근하면 단말기가 「○○님 출근했어요」처럼 말해요. 끔이면 소리 없이 (딩동 소리는 그대로)'],
+  ['주간 요약 메일', '켬', '월요일 아침 8시에 지난주(월~일) 사람별 근무·연장·지각·퇴근 누락·미출근을 요약 메일 주소로. 끔이면 안 보냄'],
   ['자동 백업(일)', 7, '이 날짜마다 시트 전체 사본을 구글 드라이브 「출퇴근 백업」 폴더에 저장 (최근 8개만 남김). 0이면 끔'],
   ['퇴근 깜빡 알림(분)', 60, '퇴근 시각(근무표 또는 정규 퇴근)에서 이만큼 지나도 출근 상태면 요약 메일 주소로 알림. 0이면 끔']
 ];
@@ -55,6 +56,7 @@ function doGet(e) {
     if (p.action === 'pinReset') return json_(pinReset_(p));
     if (p.action === 'admin') return json_(admin_(p));
     if (p.action === 'absent') return json_(absentReason_(p));
+    if (p.action === 'faceFail') return json_(faceFail_(p));
     if (p.action === 'adminData') return json_(adminData_(p));
     if (p.action === 'adminOp') return json_(adminOp_(p));
     return json_(init_(p));
@@ -115,6 +117,7 @@ function settings_() {
     forgotMin: num('퇴근 깜빡 알림(분)', 60),
     downMin: num('단말기 꺼짐 알림(분)', 30),
     backupDays: num('자동 백업(일)', 7),
+    weekly: String(s['주간 요약 메일'] == null ? '켬' : s['주간 요약 메일']).trim() !== '끔',
     voice: String(s['출퇴근 음성 인사'] == null ? '켬' : s['출퇴근 음성 인사']).trim() !== '끔'
   };
 }
@@ -594,6 +597,9 @@ function me_(p) {
     hasWage: person.wage > 0, late: sum.late || 0, miss: sum.miss || 0, early: sum.early || 0, unit: st.unit,
     today: mine.map(r => ({ type: r.type, time: clock_(r.t), note: r.note === '대시보드' ? '' : r.note })) };
   const lv = leaveOf_(person, now); if (lv) out.leave = lv;
+  out.workMin = (sum.work || 0) + (sum.hol || 0); out.vacDays = sum.vac || 0;
+  const ins = rep.detail.filter(x => x.name === name && x.in && !x.absent).map(x => { const t = x.in.split(':'); return (+t[0]) * 60 + (+t[1]); });
+  if (ins.length) { const a = Math.round(ins.reduce((t, v) => t + v, 0) / ins.length); out.avgIn = ('0' + Math.floor(a / 60)).slice(-2) + ':' + ('0' + a % 60).slice(-2); }
   out.absent = absentDays_(name, now);
   out.resv = myResv_(name);
   out.face = faceNames_().indexOf(name) >= 0;
@@ -1216,6 +1222,106 @@ function reserveTick() {
   try { forgotOutCheck_(); } catch (e) { Logger.log(e); }
   try { deviceDownCheck_(); } catch (e) { Logger.log(e); }
   try { backupTick_(); } catch (e) { Logger.log(e); }
+  try { weeklyTick_(); } catch (e) { Logger.log(e); }
+  try { holidayTick_(); } catch (e) { Logger.log(e); }
+}
+
+/* ---------- 얼굴 인증 실패 기록 (최근 7일, 사람별) ---------- */
+function faceFail_(p) {
+  const name = String(p.name || '').trim().slice(0, 20), key = name || '?';
+  if (name && staff_().every(s => s.name !== name)) return { ok: true };
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(3000)) return { ok: true };
+  try {
+    const props = PropertiesService.getScriptProperties(), ff = JSON.parse(props.getProperty('FACEFAIL') || '{}'), now = Date.now();
+    const d = +p.d || 0;
+    ff[key] = (ff[key] || []).filter(x => now - x.t < 7 * 864e5).concat([{ t: now, d: d > 0 && d < 9 ? Math.round(d * 1000) / 1000 : 0 }]).slice(-30);
+    props.setProperty('FACEFAIL', JSON.stringify(ff));
+  } finally { lock.releaseLock(); }
+  return { ok: true };
+}
+function faceFails_() {
+  const ff = JSON.parse(PropertiesService.getScriptProperties().getProperty('FACEFAIL') || '{}'), now = Date.now();
+  return Object.keys(ff).map(k => {
+    const a = ff[k].filter(x => now - x.t < 7 * 864e5);
+    if (!a.length) return null;
+    const ds = a.map(x => x.d).filter(Boolean);
+    return { name: k === '?' ? '' : k, n: a.length, last: Utilities.formatDate(new Date(a[a.length - 1].t), TZ, 'M/d HH:mm'), d: ds.length ? Math.min.apply(null, ds) : 0 };
+  }).filter(Boolean).sort((a, b) => b.n - a.n);
+}
+function faceFailClear_(name) {
+  const props = PropertiesService.getScriptProperties(), ff = JSON.parse(props.getProperty('FACEFAIL') || '{}');
+  delete ff[name || '?']; props.setProperty('FACEFAIL', JSON.stringify(ff));
+}
+
+/* ---------- 주간 요약 메일: 월요일 8시대에 지난주 월~일 ---------- */
+function weeklyTick_() {
+  const st = settings_();
+  if (!st.weekly) return;
+  const now = new Date();
+  if (+Utilities.formatDate(now, TZ, 'u') !== 1 || +Utilities.formatDate(now, TZ, 'H') !== 8) return;
+  const props = PropertiesService.getScriptProperties(), key = day_(now);
+  if (props.getProperty('WEEKLY_AT') === key) return;
+  props.setProperty('WEEKLY_AT', key);
+  sendWeeklyMail_(now);
+}
+// 지난주(월~일) 요약 · now 기준
+function weeklySummary_(now) {
+  const mon = new Date(now.getTime() - 7 * 864e5), sun = new Date(now.getTime() - 864e5);
+  const from = day_(mon), to = day_(sun);
+  const months = [from.slice(0, 7)]; if (to.slice(0, 7) !== months[0]) months.push(to.slice(0, 7));
+  let det = [];
+  months.forEach(m => { det = det.concat(buildReport_(m).detail); });
+  det = det.filter(x => x.date >= from && x.date <= to);
+  const people = staff_().map(s => {
+    const mine = det.filter(x => x.name === s.name);
+    const o = { name: s.name, days: 0, work: 0, ot: 0, night: 0, hol: 0, late: [], miss: [], absent: [], vac: 0 };
+    mine.forEach(x => {
+      if (x.absent) { o.absent.push(x.date.slice(5).replace('-', '/') + (/사유 없음/.test(x.note) ? '' : '✓')); return; }
+      if (x.vac) o.vac += x.half ? 0.5 : 1;
+      if (x.vac && !x.work) return;
+      o.days++; o.work += x.work; o.ot += x.ot; o.night += x.night; o.hol += x.hol;
+      if (x.late) o.late.push(x.date.slice(5).replace('-', '/') + ' ' + x.in);
+      if (/누락/.test(x.note)) o.miss.push(x.date.slice(5).replace('-', '/'));
+    });
+    return o;
+  }).filter(o => o.days || o.absent.length || o.vac);
+  return { from: from, to: to, people: people };
+}
+function sendWeeklyMail_(now) {
+  const st = settings_(), to = mailRecipients_(st);
+  if (!to) return '';
+  const w = weeklySummary_(now || new Date());
+  const hm = m => m ? Math.floor(m / 60) + '시간' + (m % 60 ? ' ' + (m % 60) + '분' : '') : '-';
+  const red = t => '<span style="color:#e5484d">' + t + '</span>';
+  const rows = w.people.map(o => '<tr><td><b>' + esc_(o.name) + '</b></td><td>' + o.days + '일</td><td>' + (o.work + o.hol > 52 * 60 ? red(hm(o.work + o.hol) + ' ⚠') : hm(o.work + o.hol)) + '</td><td>' + hm(o.ot) + '</td><td>' + hm(o.night) + '</td><td>' + hm(o.hol) + '</td>' +
+    '<td>' + (o.late.length ? red(o.late.length + '번') + '<br><small>' + o.late.join(', ') + '</small>' : '-') + '</td>' +
+    '<td>' + (o.miss.length ? red(o.miss.join(', ')) : '-') + '</td><td>' + (o.absent.length ? red(o.absent.join(', ')) : '-') + '</td><td>' + (o.vac || '-') + '</td></tr>').join('');
+  const lateN = w.people.reduce((n, o) => n + o.late.length, 0), missN = w.people.reduce((n, o) => n + o.miss.length, 0);
+  const html = '<div style="font-family:sans-serif;font-size:14px"><h3 style="margin:0 0 8px">' + w.from.slice(5).replace('-', '/') + ' ~ ' + w.to.slice(5).replace('-', '/') + ' 주간 근태</h3>' +
+    '<p>지각 ' + lateN + '번 · 퇴근 누락 ' + missN + '번' + (missN ? ' — 단말기 ⚙ 관리자 화면에서 고쳐 주세요' : '') + '</p>' +
+    '<table border="1" cellpadding="6" style="border-collapse:collapse;font-size:13px"><tr style="background:#f2f5fa"><th>이름</th><th>근무일</th><th>총 근무</th><th>연장</th><th>야간</th><th>휴일</th><th>지각</th><th>퇴근 누락</th><th>미출근</th><th>휴가</th></tr>' +
+    (rows || '<tr><td colspan="10">지난주 기록이 없어요</td></tr>') + '</table>' +
+    '<p style="color:#666;font-size:12px">총 근무가 52시간을 넘으면 ⚠ 표시 · 미출근의 ✓는 사유를 적은 날 · 끄려면 시트 설정 탭 「주간 요약 메일」을 끔으로</p></div>';
+  MailApp.sendEmail({ to: to, name: (st.company || '출퇴근') + ' 근태', subject: '📋 주간 근태 요약 (' + w.from.slice(5).replace('-', '/') + '~' + w.to.slice(5).replace('-', '/') + ')', htmlBody: html });
+  return to;
+}
+function sendWeeklyMailNow() { return sendWeeklyMail_(new Date()); } // 편집기에서 시험용
+
+/* ---------- 공휴일: 12월·1월에 내년(올해) 공휴일이 없으면 캘린더에서 가져오기 ---------- */
+function holidayTick_() {
+  const now = new Date(), m = +Utilities.formatDate(now, TZ, 'M'), y = +Utilities.formatDate(now, TZ, 'yyyy');
+  if (m !== 12 && m !== 1) return;
+  const target = m === 12 ? y + 1 : y, props = PropertiesService.getScriptProperties();
+  if (props.getProperty('HOLI_' + target)) return;
+  if (holidaysOf_(target).length < 10) importHolidays();
+  props.setProperty('HOLI_' + target, '1');
+}
+function holidaysOf_(y) {
+  const sh = book_().getSheetByName('휴일');
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().map(r => ({ d: r[0] instanceof Date ? day_(r[0]) : String(r[0]).trim(), name: String(r[1] || '').trim() }))
+    .filter(x => x.d.slice(0, 4) === String(y)).sort((a, b) => a.d < b.d ? -1 : 1);
 }
 
 // 단말기 꺼짐 알림: 단말기 앱은 1분마다 서버에 연결하고 서버는 5분마다 기록 → downMin 넘게 소식이 없으면 메일 (꺼질 때·다시 켜질 때 한 번씩)
@@ -1342,7 +1448,9 @@ function adminData_(p) {
     forgot: forgotOuts_(now, all),
     absent: staff.map(s => ({ name: s.name, days: absentDays_(s.name, now, all) })).filter(x => x.days.length),
     workEnd: hhmm_(st.end),
-    devices: devices_()
+    devices: devices_(),
+    faceFails: faceFails_(),
+    holidays: (() => { const y = +Utilities.formatDate(now, TZ, 'M') >= 11 ? +Utilities.formatDate(now, TZ, 'yyyy') + 1 : +Utilities.formatDate(now, TZ, 'yyyy'); return { year: y, list: holidaysOf_(y) }; })()
   };
 }
 // 관리자 고치기: in/out/undo (오늘), fixout (지난 날 퇴근 넣기), mail (지난 달 확인서 메일)
@@ -1378,6 +1486,9 @@ function adminOp_(p) {
     const to = sendSummaryMail_(Utilities.formatDate(d, TZ, 'yyyy-MM'), false);
     const r = adminData_(p); r.result = { ok: !!to, msg: to ? '지난 달 요약·근무 확인서를 메일로 보냈어요' : '메일 받을 주소가 꺼져 있어요' }; return r;
   }
+  if (op === 'ffclear') { faceFailClear_(String(p.name || '').trim()); const r = adminData_(p); r.result = { ok: true, msg: '얼굴 실패 기록을 지웠어요' }; return r; }
+  if (op === 'holi') { const n = importHolidays(); holidayCache_ = null; const r = adminData_(p); r.result = { ok: true, msg: '공휴일 ' + n + '일을 새로 넣었어요' }; return r; }
+  if (op === 'weekly') { const to = sendWeeklyMail_(new Date()); const r = adminData_(p); r.result = { ok: !!to, msg: to ? '지난주 근태 요약을 메일로 보냈어요' : '메일 받을 주소가 꺼져 있어요' }; return r; }
   if (op === 'wipe') return wipeTest_(p); // 운영 시작 전 테스트 기록 한 번만 정리
   if (op === 'csv') { // 이번 달(또는 month=yyyy-MM) 근무 엑셀(CSV) 메일
     const month = /^\d{4}-\d{2}$/.test(String(p.month || '')) ? String(p.month) : Utilities.formatDate(new Date(), TZ, 'yyyy-MM');
@@ -1493,6 +1604,7 @@ function faceSet_(p) {
   if (!Array.isArray(d) || !d.length || d.length > 8 || d.some(x => !Array.isArray(x) || x.length !== 128 || x.some(v => typeof v !== 'number' || !isFinite(v))))
     return { ok: false, error: '얼굴 데이터가 올바르지 않아요' };
   const data = JSON.stringify(d.map(x => x.map(v => Math.round(v * 10000) / 10000)));
+  try { faceFailClear_(name); } catch (_) {}
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
