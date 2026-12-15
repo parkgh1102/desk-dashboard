@@ -34,6 +34,9 @@ const DEFAULT_SETTINGS = [
   ['요약 메일 받을 주소', '', '매달 1일 아침 지난달 근태 요약을 보낼 주소. 비우면 이 스크립트 주인 메일, 여러 명은 쉼표로, "끔"이면 안 보냄'],
   ['관리자 PIN', '', '단말기 ⚙(설정·관리자 화면)를 열 때 묻는 숫자 4자리. 비우면 누구나 열 수 있어요'],
   ['관리자 이름', '', '얼굴 인증으로 ⚙(관리자 화면)를 열 수 있는 직원 이름 — 쉼표로 여러 명 (얼굴 등록이 되어 있어야 함)'],
+  ['단말기 꺼짐 알림(분)', 30, '단말기가 이 시간 넘게 연결되지 않으면 요약 메일 주소로 알림 (다시 켜지면 한 번 더 알림). 0이면 끔'],
+  ['출퇴근 음성 인사', '켬', '출퇴근하면 단말기가 「○○님 출근했어요」처럼 말해요. 끔이면 소리 없이 (딩동 소리는 그대로)'],
+  ['자동 백업(일)', 7, '이 날짜마다 시트 전체 사본을 구글 드라이브 「출퇴근 백업」 폴더에 저장 (최근 8개만 남김). 0이면 끔'],
   ['퇴근 깜빡 알림(분)', 60, '퇴근 시각(근무표 또는 정규 퇴근)에서 이만큼 지나도 출근 상태면 요약 메일 주소로 알림. 0이면 끔']
 ];
 
@@ -109,7 +112,10 @@ function settings_() {
     mailTo: String(s['요약 메일 받을 주소'] || '').trim(),
     adminPin: pin_(s['관리자 PIN']),
     adminNames: String(s['관리자 이름'] || '').split(/[,，\s]+/).map(x => x.trim()).filter(Boolean),
-    forgotMin: num('퇴근 깜빡 알림(분)', 60)
+    forgotMin: num('퇴근 깜빡 알림(분)', 60),
+    downMin: num('단말기 꺼짐 알림(분)', 30),
+    backupDays: num('자동 백업(일)', 7),
+    voice: String(s['출퇴근 음성 인사'] == null ? '켬' : s['출퇴근 음성 인사']).trim() !== '끔'
   };
 }
 
@@ -285,8 +291,8 @@ function heartbeat_(device, id, ver, q) {
   device = String(device || '').trim().slice(0, 30);
   ver = String(ver || '').slice(0, 12); q = Math.max(0, Math.min(999, +q || 0));
   id = String(id || '').replace(/[^\w-]/g, '').slice(0, 40);
-  if (!device) return;
-  const k = id ? 'id:' + id : device;
+  if (!device || !id) return; // 고유 ID가 있는 단말기만 (점검용 호출은 기록 안 함)
+  const k = 'id:' + id;
   const cache = CacheService.getScriptCache();
   const ck = 'hbw_' + k + '|' + device + '|' + ver + '|' + q;
   if (cache.get(ck)) return; // 이름·버전·저장 기록 수가 바뀌면 바로 반영
@@ -306,7 +312,7 @@ function heartbeat_(device, id, ver, q) {
 }
 function devices_() {
   const hb = JSON.parse(PropertiesService.getScriptProperties().getProperty('HB') || '{}'), now = Date.now();
-  return Object.keys(hb).map(k => {
+  return Object.keys(hb).filter(k => typeof hb[k] === 'object').map(k => {
     const v = hb[k], name = typeof v === 'string' ? k : v.n, last = typeof v === 'string' ? v : v.t;
     return { name: name, last: last, min: Math.round((now - new Date(last).getTime()) / 60000), ver: (typeof v === 'object' && v.v) || '', q: (typeof v === 'object' && v.q) || 0 };
   }).filter(d => d.min < 3 * 1440); // 3일 넘게 안 보인 단말기는 치움
@@ -374,7 +380,7 @@ function init_(p) {
   const out = {
     ok: true,
     company: st.company,
-    workStart: st.start, workEnd: st.end, flipMin: st.flip, adminLock: !!st.adminPin || st.adminNames.length > 0, adminNames: st.adminNames,
+    workStart: st.start, workEnd: st.end, flipMin: st.flip, voice: st.voice, adminLock: !!st.adminPin || st.adminNames.length > 0, adminNames: st.adminNames,
     dayKind: kind,
     now: now.toISOString(),
     notices: notices_(now),
@@ -1205,7 +1211,64 @@ function applyDue_(force) {
   }
   return done;
 }
-function reserveTick() { applyDue_(true); try { forgotOutCheck_(); } catch (e) { Logger.log(e); } }
+function reserveTick() {
+  applyDue_(true);
+  try { forgotOutCheck_(); } catch (e) { Logger.log(e); }
+  try { deviceDownCheck_(); } catch (e) { Logger.log(e); }
+  try { backupTick_(); } catch (e) { Logger.log(e); }
+}
+
+// 단말기 꺼짐 알림: 단말기 앱은 1분마다 서버에 연결하고 서버는 5분마다 기록 → downMin 넘게 소식이 없으면 메일 (꺼질 때·다시 켜질 때 한 번씩)
+function deviceDownCheck_() {
+  const st = settings_();
+  if (!(st.downMin > 0)) return;
+  const props = PropertiesService.getScriptProperties();
+  const hb = JSON.parse(props.getProperty('HB') || '{}'), down = JSON.parse(props.getProperty('DOWN') || '{}'), now = Date.now();
+  const gone = [], back = [];
+  Object.keys(hb).forEach(k => {
+    const v = hb[k];
+    if (typeof v !== 'object' || !v.t || !v.v || v.v === 'web') return; // 전용 앱 단말기만 (브라우저로 잠깐 연 건 빼고)
+    const min = (now - new Date(v.t).getTime()) / 60000;
+    if (min > 3 * 1440) return; // 3일 넘게 안 보인 건 치운 단말기로 봄
+    if (min >= st.downMin && !down[k]) { down[k] = v.t; gone.push({ n: v.n, last: new Date(v.t) }); }
+    else if (min < st.downMin && down[k]) { delete down[k]; back.push({ n: v.n }); }
+  });
+  Object.keys(down).forEach(k => { if (!hb[k]) delete down[k]; });
+  props.setProperty('DOWN', JSON.stringify(down));
+  if (!gone.length && !back.length) return;
+  const to = mailRecipients_(st);
+  if (!to) return;
+  const subj = gone.length ? '📟 단말기 연결 끊김: ' + gone.map(x => x.n).join(', ') : '✅ 단말기 다시 연결됨: ' + back.map(x => x.n).join(', ');
+  const body = gone.map(x => '<div>⚠ <b>' + esc_(x.n) + '</b> — 마지막 연결 ' + Utilities.formatDate(x.last, TZ, 'M/d HH:mm') + '</div>').join('') +
+    back.map(x => '<div>✅ <b>' + esc_(x.n) + '</b> — 다시 연결됐어요</div>').join('') +
+    (gone.length ? '<p style="color:#666">전원 케이블·와이파이를 확인해 주세요. 그동안 찍은 기록은 단말기에 저장됐다가 연결되면 들어와요(앱이 켜져 있을 때).</p>' : '');
+  MailApp.sendEmail({ to: to, name: (st.company || '출퇴근') + ' 근태', subject: subj, htmlBody: '<div style="font-family:sans-serif;font-size:14px">' + body + '</div>' });
+}
+
+// 시트 자동 백업: backupDays마다 구글 드라이브 「출퇴근 백업」 폴더에 사본 (최근 8개)
+function backupTick_() {
+  const st = settings_();
+  if (!(st.backupDays > 0)) return;
+  const props = PropertiesService.getScriptProperties(), last = +(props.getProperty('BACKUP_AT') || 0);
+  if (Date.now() - last < st.backupDays * 864e5 - 600000) return;
+  const h = +Utilities.formatDate(new Date(), TZ, 'H');
+  if (last && (h < 2 || h > 5)) return; // 처음이 아니면 새벽에
+  backupNow();
+}
+// 편집기에서 한 번 실행하면 드라이브 권한을 허락하고 바로 백업해요
+function backupNow() {
+  const ss = book_(), file = DriveApp.getFileById(ss.getId());
+  const it = DriveApp.getFoldersByName('출퇴근 백업');
+  const folder = it.hasNext() ? it.next() : DriveApp.createFolder('출퇴근 백업');
+  const name = ss.getName() + ' 백업 ' + Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HHmm');
+  file.makeCopy(name, folder);
+  PropertiesService.getScriptProperties().setProperty('BACKUP_AT', String(Date.now()));
+  // 오래된 백업 정리 (최근 8개만)
+  const list = [], fs = folder.getFiles();
+  while (fs.hasNext()) { const f = fs.next(); list.push(f); }
+  list.sort((a, b) => b.getDateCreated() - a.getDateCreated()).slice(8).forEach(f => f.setTrashed(true));
+  return name;
+}
 
 /* ---------- 관리자 (단말기 ⚙) ---------- */
 function adminAuth_(p) {

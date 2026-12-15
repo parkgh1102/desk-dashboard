@@ -714,7 +714,15 @@ function flushQueue(){
   return flushing;
 }
 setInterval(function(){ if (qGet().length) flushQueue().then(function(){ load(); }, function(){}); }, 30e3);
-var loadedAt = 0, flipMin = 3, lastPunch = {}; // lastPunch: 이 단말기에서 방금 찍은 기록 {이름: {t, type}}
+var loadedAt = 0, flipMin = 3, voiceOn = true, lastPunch = {};
+// 출퇴근 음성 인사 (전용 앱의 구글 음성) · 딩동 소리 뒤에 말함
+function sayHi(name, type){
+  if (!voiceOn || !K || !K.speak) return;
+  var h = new Date().getHours();
+  var t = type === '출근' ? name + '님, 출근했어요. ' + (h < 11 ? '좋은 아침이에요' : '오늘도 힘내세요')
+        : type === '퇴근' ? name + '님, 퇴근했어요. ' + (h >= 21 ? '늦게까지 고생 많으셨어요' : '오늘도 수고하셨어요') : '';
+  if (t) setTimeout(function(){ try { K.speak(t); } catch (e) {} }, 450);
+} // lastPunch: 이 단말기에서 방금 찍은 기록 {이름: {t, type}}
 function load(){
   if (!cfg.scriptUrl || !cfg.key) { render(); status('설정이 필요해요 · ⚙를 누르세요', true); return Promise.resolve(); }
   if (qGet().length) return flushQueue().then(load0, function(){ status('📡 인터넷 끊김 · 저장된 기록 ' + qGet().length + '건 (연결되면 자동으로 보내요)', true); render(); });
@@ -724,7 +732,7 @@ function load0(){
   var ver = ''; try { ver = K ? K.version() : 'web'; } catch (e) {}
   return api({ action:'init', device:cfg.device || '', devId:devId(), ver:ver, q:qGet().length }).then(function(j){
     if (!j.ok) throw new Error(j.error || '오류');
-    loadedAt = Date.now(); if (j.flipMin != null) flipMin = +j.flipMin;
+    loadedAt = Date.now(); if (j.flipMin != null) flipMin = +j.flipMin; voiceOn = j.voice !== false;
     staff = j.staff || []; recent = j.recent || []; company = j.company || ''; nightLoaded = true;
     if (j.workStart) workStart = j.workStart; if (j.workEnd) workEnd = j.workEnd;
     adminLock = !!j.adminLock; adminNames = j.adminNames || [];
@@ -1080,6 +1088,7 @@ function fastPunch(s, t, cred){
     return showFail(s.name + '님은 방금 ' + lp.type + '했어요 (' + hm(new Date(lp.t)) + ') · 잘못 찍힌 게 아니면 ' + left + '분 뒤에 다시 하거나, 위에서 「' + type + '」을 골라 주세요');
   }
   lastPunch[s.name] = { t:now.getTime(), type:type };
+  sayHi(s.name, type);
   var pre = { name:s.name, type:type, time:hm(now), pending:true, face:!!t.face };
   if (type === '퇴근' && s.firstIn) pre.since = s.firstIn;
   showResult(pre, op, inMe);
