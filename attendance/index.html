@@ -271,6 +271,7 @@ input,select{font:inherit;color:var(--text)}
 #settings,#admin{align-items:flex-start;padding-top:1rem}
 #settings .sheet,#admin .sheet{max-height:calc(var(--fullH,100vh) - 2rem);overscroll-behavior:contain}
 #ask{z-index:14}
+#pin{z-index:11} /* 관리자 화면 위에서 다시 인증할 때도 보이게 */
 .askBtns{display:flex;gap:.6rem;margin-top:1.2rem}.askBtns button{flex:1;padding:1rem;border-radius:1rem;border:0;font-size:1.15rem;font-weight:700;background:#e8edf5}.askBtns button.pri{background:var(--blue);color:#fff}
 .askBody ul,#askBody ul{margin:.4rem 0;padding-left:1.2rem}#askBody .ntc{background:#fff;border-radius:.8rem;padding:.7rem .9rem;margin:.4rem 0;box-shadow:0 1px 4px rgba(20,40,80,.08)}
 #face{z-index:12}
@@ -1192,7 +1193,7 @@ function showFail(msg){
   resHome = false; startResultTimer(6);
 }
 function afterTask(s, t, j){
-  if (t.kind === 'admin') { openAdmin(j); return; }
+  if (t.kind === 'admin') { if (t.then) t.then(adminCred); else openAdmin(j); return; }
   if (t.kind === 'auth') { openMe(j); return; }
   if (t.kind === 'punch') {
     if (j.undone) showResultSimple('↩', '기록 취소', '', '<b>' + esc(s.name) + '</b>님 마지막 기록(' + esc(String(j.undone).split(' ')[0]) + ')을 지웠어요');
@@ -2047,8 +2048,13 @@ $('#adBody').addEventListener('click', function(ev){
   var b = ev.target.closest('[data-ad]'); if (!b || b.disabled) return;
   var op = b.getAttribute('data-ad'), name = b.getAttribute('data-n') || '', tk = b.getAttribute('data-t');
   if (op === 'del' && !b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = '한 번 더 누르면 지워요'; setTimeout(function(){ if (b.isConnected) { b.classList.remove('arm'); b.textContent = '🗑 지우기'; } }, 3000); return; }
-  var armT = b.getAttribute('data-arm');
-  if (armT && !b.classList.contains('arm')) { var t0 = b.textContent; b.classList.add('arm'); b.textContent = armT; setTimeout(function(){ if (b.isConnected) { b.classList.remove('arm'); b.textContent = t0; } }, 3000); return; }
+  var armT = b.getAttribute('data-arm'), authed = b._authed; b._authed = false;
+  // 마감 풀기: 관리자 얼굴 또는 관리자 PIN으로 한 번 더 확인
+  if (op === 'unclose' && !authed && b.classList.contains('arm')) {
+    askAuth({ name:'관리자' }, { kind:'admin', then:function(){ b._authed = true; b.click(); } });
+    return;
+  }
+  if (armT && !authed && !b.classList.contains('arm')) { var t0 = b.textContent; b.classList.add('arm'); b.textContent = armT; setTimeout(function(){ if (b.isConnected) { b.classList.remove('arm'); b.textContent = t0; } }, 3000); return; }
   if (op === 'undo' && !b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = '한 번 더 누르면 취소'; setTimeout(function(){ if (b.isConnected) { b.classList.remove('arm'); b.textContent = '↩ 취소'; } }, 3000); return; }
   var q = Object.assign({ action:'adminOp', op:op, name:name }, adminCred);
   if (b.getAttribute('data-ids')) q.ids = b.getAttribute('data-ids');
