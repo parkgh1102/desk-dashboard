@@ -247,7 +247,10 @@ input,select{font:inherit;color:var(--text)}
 .adr .tg.퇴근{background:var(--blue2);color:var(--blue)}.adr .tg.외근,.adr .tg.조퇴{background:var(--orange2);color:var(--orange)}.adr .tg.휴가,.adr .tg.반차{background:var(--purple2);color:var(--purple)}
 .adr .tg small{font-weight:500;opacity:.75;margin-left:.2rem}
 .adr .none{color:var(--dim);font-size:.88rem}
-.adr .ctl{display:flex;gap:.35rem;align-items:center;margin-left:auto}
+.adr .ctl{display:flex;gap:.35rem;align-items:center;margin-left:auto;flex-wrap:wrap;justify-content:flex-end;max-width:100%;min-width:0}
+.adr .ctl input,.adr .ctl select{min-width:0;max-width:100%}
+/* 관리자·설정 창이 좌우로 밀리지 않게: 가로 스크롤 막음 */
+.sheet{overflow-x:hidden;touch-action:pan-y}.adr,.ads{max-width:100%;min-width:0}
 .adr button.tg{border:none;font:inherit;font-size:.82rem;cursor:pointer}
 .adr .tg.sel{outline:2px solid var(--blue);outline-offset:1px}
 .adedit{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;background:var(--blue2);border-radius:.8rem;padding:.6rem .7rem;margin:.1rem 0 .5rem}
