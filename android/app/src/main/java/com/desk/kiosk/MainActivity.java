@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         ui.postDelayed(adbKeeper, 60000);
+        wifiGuard();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
@@ -243,8 +244,34 @@ public class MainActivity extends Activity {
         if (web.canGoBack()) web.goBack(); // 앱이 닫히지 않게 뒤로가기는 페이지 안에서만
     }
 
+    /* ---------- 와이파이 끊김 줄이기 + 다시 붙으면 무선 디버깅 바로 켜기 ----------
+       와이파이가 잠깐이라도 끊기면 안드로이드가 무선 디버깅을 끔(켜면 포트가 새로 바뀜). */
+    android.net.wifi.WifiManager.WifiLock wifiLock;
+    android.net.ConnectivityManager.NetworkCallback netCb;
+    @SuppressWarnings("deprecation")
+    void wifiGuard() {
+        try {
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "kiosk");
+            wifiLock.setReferenceCounted(false);
+            wifiLock.acquire(); // 절전으로 와이파이가 쉬거나 끊기는 것 막음
+        } catch (Exception ignored) { }
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            android.net.NetworkRequest req = new android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build();
+            netCb = new android.net.ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(android.net.Network n) {
+                    ui.postDelayed(new Runnable() { public void run() { BootReceiver.keepWifiAdb(MainActivity.this); } }, 3000);
+                }
+            };
+            cm.registerNetworkCallback(req, netCb);
+        } catch (Exception ignored) { }
+    }
+
     @Override
     protected void onDestroy() {
+        try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); } catch (Exception ignored) { }
+        try { if (netCb != null) ((android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netCb); } catch (Exception ignored) { }
         if (tts != null) tts.shutdown();
         super.onDestroy();
     }
