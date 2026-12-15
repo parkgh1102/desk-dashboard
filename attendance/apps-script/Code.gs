@@ -36,6 +36,8 @@ const DEFAULT_SETTINGS = [
   ['관리자 이름', '', '얼굴 인증으로 ⚙(관리자 화면)를 열 수 있는 직원 이름 — 쉼표로 여러 명 (얼굴 등록이 되어 있어야 함)'],
   ['단말기 꺼짐 알림(분)', 30, '단말기가 이 시간 넘게 연결되지 않으면 요약 메일 주소로 알림 (다시 켜지면 한 번 더 알림). 0이면 끔'],
   ['출퇴근 음성 인사', '켬', '출퇴근하면 단말기가 「○○님 출근했어요」처럼 말해요. 끔이면 소리 없이 (딩동 소리는 그대로)'],
+  ['마감한 달', '', '이 달(yyyy-MM)까지는 기록을 고치거나 지울 수 없어요 — 급여 정산 뒤 관리자 화면 「지난달 마감」으로 채워져요. 비우면 잠금 없음'],
+  ['휴가 승인', '켬', '켬이면 직원이 예약한 휴가·반차는 관리자가 승인해야 적용돼요 (신청하면 요약 메일 주소로 알림). 끔이면 바로 확정'],
   ['주간 요약 메일', '켬', '월요일 아침 8시에 지난주(월~일) 사람별 근무·연장·지각·퇴근 누락·미출근을 요약 메일 주소로. 끔이면 안 보냄'],
   ['자동 백업(일)', 7, '이 날짜마다 시트 전체 사본을 구글 드라이브 「출퇴근 백업」 폴더에 저장 (최근 8개만 남김). 0이면 끔'],
   ['퇴근 깜빡 알림(분)', 60, '퇴근 시각(근무표 또는 정규 퇴근)에서 이만큼 지나도 출근 상태면 요약 메일 주소로 알림. 0이면 끔']
@@ -57,6 +59,7 @@ function doGet(e) {
     if (p.action === 'admin') return json_(admin_(p));
     if (p.action === 'absent') return json_(absentReason_(p));
     if (p.action === 'faceFail') return json_(faceFail_(p));
+    if (p.action === 'noticeAck') return json_(noticeAck_(p));
     if (p.action === 'adminData') return json_(adminData_(p));
     if (p.action === 'adminOp') return json_(adminOp_(p));
     return json_(init_(p));
@@ -118,6 +121,8 @@ function settings_() {
     downMin: num('단말기 꺼짐 알림(분)', 30),
     backupDays: num('자동 백업(일)', 7),
     weekly: String(s['주간 요약 메일'] == null ? '켬' : s['주간 요약 메일']).trim() !== '끔',
+    closed: (v => v instanceof Date ? Utilities.formatDate(v, TZ, 'yyyy-MM') : (/^\d{4}-\d{2}$/.test(String(v || '').trim()) ? String(v).trim() : ''))(s['마감한 달']),
+    vacApprove: String(s['휴가 승인'] == null ? '켬' : s['휴가 승인']).trim() !== '끔',
     voice: String(s['출퇴근 음성 인사'] == null ? '켬' : s['출퇴근 음성 인사']).trim() !== '끔'
   };
 }
@@ -387,6 +392,8 @@ function init_(p) {
     dayKind: kind,
     now: now.toISOString(),
     notices: notices_(now),
+    noticeKeys: notices_(now).map(noticeKey_),
+    noticeAck: (() => { const a = noticeAcks_(), o = {}; Object.keys(a).forEach(k => { o[k] = Object.keys(a[k]); }); return o; })(),
     faceVer: PropertiesService.getScriptProperties().getProperty('FACE_VER') || '',
     recent: recs.slice(-8).reverse().map(r => ({ name: r.name, type: r.type === '출근' && r.note === '외근' ? '외근' : r.type === '휴가' && r.note === '반차' ? '반차' : r.type === '퇴근' && r.note === '조퇴' ? '조퇴' : r.type, time: clock_(r.t) })),
     staff: staff.map(s => {
@@ -476,6 +483,7 @@ function punch_(p) {
     if (queued) { // 인터넷이 끊겼을 때 단말기에 저장해 둔 기록: 그때 시각으로 (48시간 안, 미래 안 됨)
       const at = new Date(+p.at);
       if (isNaN(at) || at > new Date(now.getTime() + 120000) || now - at > 48 * 3600e3) return { ok: false, error: '저장된 기록 시각이 맞지 않아요', drop: true };
+      if (isClosed_(day_(at))) return { ok: false, error: '마감한 달의 기록이라 넣지 못했어요 (' + clock_(at) + ')', drop: true };
       if (recent_(800).some(r => r.name === name && Math.abs(r.t - at) < 60000)) return { ok: true, dup: true, name: name, type: '', time: clock_(at) }; // 이미 들어감
       now = at;
     }
@@ -552,6 +560,7 @@ function adminCore_(name, op, src, by, p, now) {
     if (op === 'fixout') { // 지난 날 퇴근 누락 고치기: date=yyyy-MM-dd, time=HH:mm
       const date = String(p.date || ''), tm = String(p.time || '');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{1,2}:\d{2}$/.test(tm)) return { ok: false, error: '날짜·시각 형식 오류' };
+      const stC = settings_(); if (isClosed_(date, stC)) return { ok: false, error: closedMsg_(stC) };
       const dayRecs = recent_(1500).filter(r => r.name === name && day_(r.t) === date);
       const lastD = dayRecs[dayRecs.length - 1];
       if (!lastD || lastD.type !== '출근') return { ok: false, error: '그날은 퇴근 누락이 아니에요' };
@@ -1093,17 +1102,52 @@ function tstr_(v) {
   return m ? ('0' + m[1]).slice(-2) + ':' + m[2] : '';
 }
 function tmin_(t) { const x = String(t).split(':'); return (+x[0]) * 60 + (+x[1] || 0); }
+function vacAskMail_(name, kind, days, memo, st) {
+  const to = mailRecipients_(st); if (!to) return;
+  const ds = days.map(d => d.slice(5).replace('-', '/')).join(', ');
+  MailApp.sendEmail({ to: to, name: (st.company || '출퇴근') + ' 근태', subject: '🌴 ' + kind + ' 승인 요청: ' + name + ' (' + ds + ')',
+    htmlBody: '<div style="font-family:sans-serif;font-size:14px"><b>' + esc_(name) + '</b>님이 <b>' + kind + '</b>를 신청했어요<br>날짜: ' + esc_(ds) + (memo ? '<br>메모: ' + esc_(memo) : '') +
+      '<p style="color:#666">단말기 ⚙ → 관리자 화면 「🌴 휴가 승인」에서 승인하거나 반려해 주세요. 승인하지 않으면 적용되지 않아요.</p></div>' });
+}
+// 승인 대기 휴가·반차를 신청 묶음(같은 사람·같은 신청 시각)으로
+function pendingVac_() {
+  const today = day_(new Date()), g = {};
+  resvRows_().filter(r => r.status === '승인 대기').forEach(r => {
+    const k = r.name + '|' + r.kind + '|' + r.at;
+    (g[k] = g[k] || { name: r.name, kind: r.kind, memo: r.memo, at: r.at, ids: [], dates: [], past: false }).ids.push(r.id);
+    g[k].dates.push(r.date); if (r.date < today) g[k].past = true;
+  });
+  return Object.keys(g).map(k => g[k]).sort((a, b) => a.dates[0] < b.dates[0] ? -1 : 1);
+}
+function vacDecide_(ids, ok, who) {
+  const want = String(ids || '').split(',').filter(Boolean);
+  if (!want.length) return { ok: false, msg: '고를 신청이 없어요' };
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  let n = 0, name = '', kind = '';
+  try {
+    const sh = resvSheet_();
+    resvRows_().filter(r => want.indexOf(r.id) >= 0 && r.status === '승인 대기').forEach(r => {
+      sh.getRange(r.row, 8).setValue(ok ? '대기' : '반려');
+      sh.getRange(r.row, 10).setValue((r.memo ? r.memo + ' · ' : '') + (ok ? '승인 ' : '반려 ') + who);
+      n++; name = r.name; kind = r.kind;
+    });
+  } finally { lock.releaseLock(); }
+  if (!n) return { ok: false, msg: '이미 처리된 신청이에요' };
+  if (ok) applyDue_(true);
+  return { ok: true, msg: name + ' ' + kind + ' ' + n + '일을 ' + (ok ? '승인했어요' : '반려했어요') };
+}
 function resvRows_() {
   const sh = resvSheet_(), n = sh.getLastRow();
   if (n < 2) return [];
   return sh.getRange(2, 1, n - 1, 10).getValues().map((r, i) => ({
     row: i + 2, id: String(r[0]), name: String(r[1]).trim(), kind: String(r[2]).trim(), date: dstr_(r[3]),
-    start: tstr_(r[4]), end: tstr_(r[5]), after: String(r[6]).trim(), status: String(r[7]).trim(), memo: String(r[9] || '')
+    start: tstr_(r[4]), end: tstr_(r[5]), after: String(r[6]).trim(), status: String(r[7]).trim(), memo: String(r[9] || ''),
+    at: r[8] instanceof Date ? Utilities.formatDate(r[8], TZ, 'MM/dd HH:mm') : String(r[8] || '')
   })).filter(r => r.name && r.id);
 }
 function myResv_(name) {
   const today = day_(new Date());
-  return resvRows_().filter(r => r.name === name && (r.status === '대기' || r.status === '외근중') && r.date >= today)
+  return resvRows_().filter(r => r.name === name && (r.status === '대기' || r.status === '외근중' || r.status === '승인 대기' || r.status === '반려') && r.date >= today)
     .sort((a, b) => (a.date + a.start < b.date + b.start ? -1 : 1))
     .map(r => ({ id: r.id, kind: r.kind, date: r.date, start: r.start, end: r.end, after: r.after, status: r.status, memo: r.memo }));
 }
@@ -1129,6 +1173,7 @@ function reserve_(p) {
   }
   const memo = [kind === '반차' ? String(p.part || '') : '', String(p.memo || '').slice(0, 60)].filter(Boolean).join(' · ');
   const st = settings_();
+  const needOk = st.vacApprove && kind !== '외근';
   const days = [];
   for (let d = Utilities.parseDate(from, TZ, 'yyyy-MM-dd'); day_(d) <= to; d = new Date(d.getTime() + 864e5)) {
     if (days.length > 31) return { ok: false, error: '한 번에 31일까지만 예약할 수 있어요' };
@@ -1140,14 +1185,15 @@ function reserve_(p) {
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
-    const have = resvRows_().filter(r => r.name === name && (r.status === '대기' || r.status === '외근중'));
+    const have = resvRows_().filter(r => r.name === name && (r.status === '대기' || r.status === '외근중' || r.status === '승인 대기'));
     const clash = days.filter(d => have.some(r => r.date === d && (r.kind !== '외근' || kind !== '외근')));
     if (clash.length) return { ok: false, error: clash[0].slice(5).replace('-', '/') + '에 이미 예약이 있어요' };
     const sh = resvSheet_();
-    days.forEach(d => sh.appendRow([Utilities.getUuid().slice(0, 8), name, kind, d, start, end, after, '대기', now, memo]));
+    days.forEach(d => sh.appendRow([Utilities.getUuid().slice(0, 8), name, kind, d, start, end, after, needOk ? '승인 대기' : '대기', now, memo]));
   } finally {
     lock.releaseLock();
   }
+  if (needOk) { try { vacAskMail_(name, kind, days, memo, st); } catch (e) { Logger.log(e); } }
   const applied = applyDue_(true);
   return { ok: true, name: name, kind: kind, days: days.length, applied: applied.filter(x => x.name === name), resv: myResv_(name) };
 }
@@ -1161,7 +1207,7 @@ function unreserve_(p) {
   try {
     const r = resvRows_().filter(x => x.id === String(p.id || '') && x.name === name)[0];
     if (!r) return { ok: false, error: '예약을 찾지 못했어요' };
-    if (r.status !== '대기') return { ok: false, error: '이미 ' + r.status + ' 상태라 취소할 수 없어요' };
+    if (r.status !== '대기' && r.status !== '승인 대기' && r.status !== '반려') return { ok: false, error: '이미 ' + r.status + ' 상태라 취소할 수 없어요' };
     resvSheet_().getRange(r.row, 8).setValue('취소');
   } finally {
     lock.releaseLock();
@@ -1224,6 +1270,98 @@ function reserveTick() {
   try { backupTick_(); } catch (e) { Logger.log(e); }
   try { weeklyTick_(); } catch (e) { Logger.log(e); }
   try { holidayTick_(); } catch (e) { Logger.log(e); }
+  try { purgeFaces_(); } catch (e) { Logger.log(e); }
+}
+
+/* ---------- 관리자: 직원 관리 ---------- */
+function staffAll_() {
+  const sh = sheet_('직원'), n = sh.getLastRow();
+  if (n < 2) return [];
+  const faces = faceNames_();
+  return sh.getRange(2, 1, n - 1, 7).getValues().map((r, i) => ({ row: i + 2, r: r })).filter(x => String(x.r[0]).trim()).map(x => {
+    const h = hireDay_(x.r[6]);
+    return { row: x.row, name: String(x.r[0]).trim(), wage: +x.r[2] || 0, active: x.r[3] !== false, hire: h || '', face: faces.indexOf(String(x.r[0]).trim()) >= 0 };
+  });
+}
+function staffOp_(p, op) {
+  const sh = sheet_('직원'), name = String(p.name || '').trim();
+  const wage = Math.max(0, Math.round(+String(p.wage || '').replace(/[^\d.]/g, '') || 0));
+  const hire = /^\d{4}-\d{2}-\d{2}$/.test(String(p.hire || '')) ? +String(p.hire).replace(/-/g, '') : '';
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    const all = staffAll_();
+    if (op === 'staffAdd') {
+      if (!name || name.length > 12 || /[,|<>]/.test(name)) return { ok: false, msg: '이름을 12자 안으로 넣어 주세요' };
+      if (all.some(x => x.name === name)) return { ok: false, msg: '같은 이름이 이미 있어요 (퇴사 처리된 사람이면 다시 사용으로 바꿔 주세요)' };
+      // 빈 줄(이름 없음)에 넣고, 없으면 맨 아래
+      const n = sh.getLastRow(), names = n < 2 ? [] : sh.getRange(2, 1, n - 1, 1).getValues().map(r => String(r[0]).trim());
+      const i = names.indexOf(''), row = i >= 0 ? i + 2 : n + 1;
+      sh.getRange(row, 1, 1, 7).setValues([[name, PIN_DEFAULT, wage, true, '', '', hire]]);
+      return { ok: true, msg: name + '님을 추가했어요 · 처음 PIN은 ' + PIN_DEFAULT + ' (처음 쓸 때 새 PIN으로 바꾸게 돼요)' };
+    }
+    const x = all.filter(s => s.row === +p.row && s.name === name)[0];
+    if (!x) return { ok: false, msg: '직원을 찾지 못했어요 · 화면을 새로 불러와 주세요' };
+    if (op === 'staffEdit') {
+      if (p.wage != null && p.wage !== '') sh.getRange(x.row, 3).setValue(wage);
+      if (hire) sh.getRange(x.row, 7).setValue(hire);
+      return { ok: true, msg: name + '님 정보를 바꿨어요' };
+    }
+    if (op === 'staffOff' || op === 'staffOn') {
+      sh.getRange(x.row, 4).setValue(op === 'staffOn');
+      let gone = [];
+      if (op === 'staffOff') gone = purgeFaces_();
+      return { ok: true, msg: op === 'staffOn' ? name + '님을 다시 사용으로 바꿨어요' : name + '님을 퇴사 처리했어요' + (gone.indexOf(name) >= 0 ? ' · 얼굴 정보도 지웠어요' : '') + ' (기록은 남아요)' };
+    }
+    return { ok: false, msg: '알 수 없는 동작' };
+  } finally { lock.releaseLock(); }
+}
+
+/* ---------- 관리자: 근무표 ---------- */
+function schedSheet_() { return mk_(book_(), '근무표', ['이름', '요일 또는 날짜', '시작', '끝', '메모'], () => {}); }
+function schedAll_() {
+  const sh = book_().getSheetByName('근무표');
+  if (!sh || sh.getLastRow() < 2) return [];
+  const t = v => v instanceof Date ? Utilities.formatDate(v, TZ, 'HH:mm') : String(v || '').trim();
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().map((r, i) => ({ row: i + 2, name: String(r[0]).trim(), when: r[1] instanceof Date ? day_(r[1]) : String(r[1] || '').trim(), start: t(r[2]), end: t(r[3]), memo: String(r[4] || '').trim() }))
+    .filter(x => x.name);
+}
+function schedOp_(p, op) {
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    const sh = schedSheet_();
+    if (op === 'schedAdd') {
+      const name = String(p.name || '').trim(), when = String(p.when || '').trim().replace(/\s+/g, '');
+      const off = String(p.off || '') === '1', start = tstr_(p.start), end = tstr_(p.end);
+      if (staff_().every(s => s.name !== name)) return { ok: false, msg: '직원을 골라 주세요' };
+      if (!(/^\d{4}-\d{2}-\d{2}$/.test(when) || /^(매일|평일|주말|[월화수목금토일]+)$/.test(when))) return { ok: false, msg: '요일(예: 월수금, 평일) 또는 날짜를 넣어 주세요' };
+      if (!off && (!start || !end || tmin_(end) <= tmin_(start))) return { ok: false, msg: '시작·끝 시각을 넣어 주세요 (끝이 시작보다 늦게)' };
+      sh.getRange(sh.getLastRow() + 1, 1, 1, 5).setNumberFormat('@').setValues([[name, when, off ? '쉼' : start, off ? '' : end, String(p.memo || '').slice(0, 40)]]);
+      return { ok: true, msg: name + ' ' + when + ' ' + (off ? '쉼' : start + '~' + end) + ' 넣었어요' };
+    }
+    if (op === 'schedDel') {
+      const x = schedAll_().filter(r => r.row === +p.row && r.name === String(p.name || '').trim())[0];
+      if (!x) return { ok: false, msg: '그 줄을 찾지 못했어요 · 화면을 새로 불러와 주세요' };
+      sh.deleteRow(x.row);
+      return { ok: true, msg: x.name + ' ' + x.when + ' 줄을 지웠어요' };
+    }
+    return { ok: false, msg: '알 수 없는 동작' };
+  } finally { lock.releaseLock(); }
+}
+
+/* ---------- 공지 읽음 확인 ---------- */
+function noticeKey_(t) { return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, t, Utilities.Charset.UTF_8).slice(0, 6).map(b => ('0' + (b & 255).toString(16)).slice(-2)).join(''); }
+function noticeAcks_() { return JSON.parse(PropertiesService.getScriptProperties().getProperty('NOTICE_ACK') || '{}'); }
+function noticeAck_(p) {
+  const name = String(p.name || '').trim(), keys = String(p.keys || '').split(',').filter(k => /^[0-9a-f]{12}$/.test(k));
+  if (!keys.length || staff_().every(s => s.name !== name)) return { ok: false };
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(5000)) return { ok: false };
+  try {
+    const live = notices_(new Date()).map(noticeKey_), acks = noticeAcks_(), now = Utilities.formatDate(new Date(), TZ, 'M/d HH:mm');
+    keys.filter(k => live.indexOf(k) >= 0).forEach(k => { acks[k] = acks[k] || {}; if (!acks[k][name]) acks[k][name] = now; });
+    Object.keys(acks).forEach(k => { if (live.indexOf(k) < 0) delete acks[k]; }); // 끝난 공지는 정리
+    PropertiesService.getScriptProperties().setProperty('NOTICE_ACK', JSON.stringify(acks));
+  } finally { lock.releaseLock(); }
+  return { ok: true };
 }
 
 /* ---------- 얼굴 인증 실패 기록 (최근 7일, 사람별) ---------- */
@@ -1450,6 +1588,11 @@ function adminData_(p) {
     workEnd: hhmm_(st.end),
     devices: devices_(),
     faceFails: faceFails_(),
+    closed: st.closed, vacApprove: st.vacApprove,
+    pendingVac: pendingVac_(),
+    staffAll: staffAll_(),
+    sched: schedAll_(),
+    noticeStat: (() => { const a = noticeAcks_(), act = staff.map(s => s.name); return notices_(now).map(t => { const k = noticeKey_(t), ok = a[k] || {}; return { text: t, ok: act.filter(n => ok[n]).map(n => n + ' ' + ok[n]), not: act.filter(n => !ok[n]) }; }); })(),
     holidays: (() => { const y = +Utilities.formatDate(now, TZ, 'M') >= 11 ? +Utilities.formatDate(now, TZ, 'yyyy') + 1 : +Utilities.formatDate(now, TZ, 'yyyy'); return { year: y, list: holidaysOf_(y) }; })()
   };
 }
@@ -1489,7 +1632,18 @@ function adminOp_(p) {
   if (op === 'ffclear') { faceFailClear_(String(p.name || '').trim()); const r = adminData_(p); r.result = { ok: true, msg: '얼굴 실패 기록을 지웠어요' }; return r; }
   if (op === 'holi') { const n = importHolidays(); holidayCache_ = null; const r = adminData_(p); r.result = { ok: true, msg: '공휴일 ' + n + '일을 새로 넣었어요' }; return r; }
   if (op === 'weekly') { const to = sendWeeklyMail_(new Date()); const r = adminData_(p); r.result = { ok: !!to, msg: to ? '지난주 근태 요약을 메일로 보냈어요' : '메일 받을 주소가 꺼져 있어요' }; return r; }
-  if (op === 'wipe') return wipeTest_(p); // 운영 시작 전 테스트 기록 한 번만 정리
+  if (op === 'wipe') return wipeTest_(p);
+  const who = String(p.aface || '') === '1' ? String(p.aname || '') : '관리자';
+  const wrap = res => { const r = adminData_(p); r.result = res; return r; };
+  if (op === 'vacOk' || op === 'vacNo') return wrap(vacDecide_(p.ids, op === 'vacOk', who));
+  if (/^staff(Add|Edit|Off|On)$/.test(op)) return wrap(staffOp_(p, op));
+  if (op === 'schedAdd' || op === 'schedDel') return wrap(schedOp_(p, op));
+  if (op === 'close' || op === 'unclose') {
+    const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1);
+    const m = op === 'close' ? Utilities.formatDate(d, TZ, 'yyyy-MM') : '';
+    setSetting_('마감한 달', m);
+    return wrap({ ok: true, msg: m ? (+m.slice(5)) + '월까지 마감했어요 · 이제 그 기록은 고칠 수 없어요' : '마감을 풀었어요' });
+  } // 운영 시작 전 테스트 기록 한 번만 정리
   if (op === 'csv') { // 이번 달(또는 month=yyyy-MM) 근무 엑셀(CSV) 메일
     const month = /^\d{4}-\d{2}$/.test(String(p.month || '')) ? String(p.month) : Utilities.formatDate(new Date(), TZ, 'yyyy-MM');
     const to = mailRecipients_(settings_());
@@ -1521,6 +1675,15 @@ function adminOp_(p) {
 
 // 관리자: 기록 한 줄 시각·구분 고치기(edit) 또는 지우기(del). 무엇을 바꿨는지 '수정 기록' 탭에 남김
 function editLogSheet_() { return mk_(book_(), '수정 기록', ['수정 시각', '관리자', '동작', '이름', '원래 기록', '바뀐 기록'], sh => sh.setColumnWidths(5, 2, 200)); }
+function isClosed_(ymd, st) { st = st || settings_(); return !!st.closed && String(ymd).slice(0, 7) <= st.closed; }
+function closedMsg_(st) { return (+st.closed.slice(5)) + '월까지 마감해서 고칠 수 없어요 · 고쳐야 하면 시트 설정 탭 「마감한 달」을 바꿔 주세요'; }
+function setSetting_(key, val) {
+  const sh = sheet_('설정'), n = sh.getLastRow();
+  const keys = sh.getRange(1, 1, n, 1).getValues().map(r => String(r[0]).trim()), i = keys.indexOf(key);
+  if (i < 0) return false;
+  sh.getRange(i + 1, 2).setNumberFormat('@').setValue(val);
+  return true;
+}
 function recEdit_(p, op) {
   const name = String(p.name || '').trim(), row = +p.row;
   const lock = LockService.getScriptLock();
@@ -1531,7 +1694,9 @@ function recEdit_(p, op) {
     if (!(row >= 2 && row <= sh.getLastRow())) res = { ok: false, error: '기록을 찾지 못했어요 · 화면을 새로 불러와 주세요' };
     else {
       const v = sh.getRange(row, 1, 1, 5).getValues()[0];
+      const stC = settings_();
       if (!(v[0] instanceof Date) || v[0].getTime() !== +p.ts || String(v[1]).trim() !== name) res = { ok: false, error: '그 사이 기록이 바뀌었어요 · 화면을 새로 불러와 주세요' };
+      else if (isClosed_(day_(v[0]), stC)) res = { ok: false, error: closedMsg_(stC) };
       else {
         const before = Utilities.formatDate(v[0], TZ, 'MM/dd HH:mm') + ' ' + v[2] + (v[4] ? '(' + v[4] + ')' : '');
         const who = String(p.aface || '') === '1' ? String(p.aname || '') + '(얼굴)' : '관리자 PIN';
@@ -1579,7 +1744,26 @@ function workCsv_(rep, month) {
 
 /* ---------- 얼굴 인증 데이터: 얼굴 탭 (이름 | 등록 | 특징값) ----------
  * 사진은 저장하지 않고, 단말기가 계산한 숫자(얼굴 특징값)만 저장합니다. */
-function faceSheet_() { return mk_(book_(), '얼굴', ['이름', '등록', '특징값(사진 아님)'], sh => sh.setColumnWidth(3, 200)); }
+function faceSheet_() {
+  const sh = mk_(book_(), '얼굴', ['이름', '등록', '특징값(사진 아님)', '생체정보 동의'], x => x.setColumnWidth(3, 200));
+  if (!String(sh.getRange(1, 4).getValue()).trim()) sh.getRange(1, 4).setValue('생체정보 동의').setFontWeight('bold').setBackground('#eef2f7');
+  return sh;
+}
+// 얼굴 등록 동의 문구 (단말기 동의 화면과 같은 내용 · 기록에 남김)
+const FACE_CONSENT = '얼굴 특징값(사진 아님)을 출퇴근 본인 확인에만 쓰고, 퇴사하거나 삭제를 요청하면 바로 지우는 데 동의함';
+function consentText_(p) { return '동의 ' + Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm') + ' · ' + String(p.device || '단말기').slice(0, 24); }
+// 퇴사(직원 탭 '사용' 끔·이름 삭제)한 사람의 얼굴 정보 지우기
+function purgeFaces_() {
+  const sh = book_().getSheetByName('얼굴');
+  if (!sh || sh.getLastRow() < 2) return [];
+  const active = staff_().map(s => s.name), gone = [];
+  const names = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0]).trim());
+  for (let i = names.length - 1; i >= 0; i--) {
+    if (names[i] && active.indexOf(names[i]) < 0) { sh.deleteRow(i + 2); gone.push(names[i]); try { faceFailClear_(names[i]); } catch (_) {} }
+  }
+  if (gone.length) PropertiesService.getScriptProperties().setProperty('FACE_VER', String(Date.now()));
+  return gone;
+}
 function faceNames_() {
   const sh = book_().getSheetByName('얼굴');
   if (!sh || sh.getLastRow() < 2) return [];
@@ -1603,6 +1787,7 @@ function faceSet_(p) {
   const d = p.d;
   if (!Array.isArray(d) || !d.length || d.length > 8 || d.some(x => !Array.isArray(x) || x.length !== 128 || x.some(v => typeof v !== 'number' || !isFinite(v))))
     return { ok: false, error: '얼굴 데이터가 올바르지 않아요' };
+  if (String(p.consent || '') !== '1') return { ok: false, error: '얼굴 정보 사용에 동의해야 등록할 수 있어요' };
   const data = JSON.stringify(d.map(x => x.map(v => Math.round(v * 10000) / 10000)));
   try { faceFailClear_(name); } catch (_) {}
   const lock = LockService.getScriptLock();
@@ -1611,8 +1796,8 @@ function faceSet_(p) {
     const sh = faceSheet_(), n = sh.getLastRow();
     const names = n < 2 ? [] : sh.getRange(2, 1, n - 1, 1).getValues().map(r => String(r[0]).trim());
     const i = names.indexOf(name);
-    const row = [name, new Date(), data];
-    if (i >= 0) sh.getRange(i + 2, 1, 1, 3).setValues([row]); else sh.appendRow(row);
+    const row = [name, new Date(), data, consentText_(p)];
+    if (i >= 0) sh.getRange(i + 2, 1, 1, 4).setValues([row]); else sh.appendRow(row);
     PropertiesService.getScriptProperties().setProperty('FACE_VER', String(Date.now()));
   } finally {
     lock.releaseLock();
@@ -1715,16 +1900,19 @@ function pinForce_(p) {
   // 얼굴: 새로 찍은 얼굴(d)로 바꾸거나, 단말기가 등록된 얼굴로 본인 확인(face=1)
   const hasD = p.d != null;
   if (hasD && !faceRowsOk_(p.d)) return { ok: false, error: '얼굴 데이터가 올바르지 않아요' };
-  if (!hasD && String(p.face || '') !== '1') return { ok: false, error: '얼굴 인증이 필요해요' };
+  if (hasD && String(p.consent || '') !== '1') return { ok: false, error: '얼굴 정보 사용에 동의해야 등록할 수 있어요' };
+  // 얼굴 등록에 동의하지 않은 사람(얼굴이 없음)은 PIN만 바꿈 · 얼굴이 있는 사람은 얼굴 인증 필수
+  const noFace = String(p.noface || '') === '1' && faceNames_().indexOf(name) < 0;
+  if (!hasD && String(p.face || '') !== '1' && !noFace) return { ok: false, error: '얼굴 인증이 필요해요' };
   const lock = LockService.getScriptLock(); lock.waitLock(15000);
   try {
     if (!setPin_(name, np)) return { ok: false, error: '직원 탭에 없는 이름이에요' };
     if (!hasD) return { ok: true, name: name };
     const fs = faceSheet_(), fn = fs.getLastRow();
     const fnames = fn < 2 ? [] : fs.getRange(2, 1, fn - 1, 1).getValues().map(r => String(r[0]).trim());
-    const row = [name, new Date(), JSON.stringify(p.d.map(x => x.map(v => Math.round(v * 10000) / 10000)))];
+    const row = [name, new Date(), JSON.stringify(p.d.map(x => x.map(v => Math.round(v * 10000) / 10000))), consentText_(p)];
     const j = fnames.indexOf(name);
-    if (j >= 0) fs.getRange(j + 2, 1, 1, 3).setValues([row]); else fs.appendRow(row);
+    if (j >= 0) fs.getRange(j + 2, 1, 1, 4).setValues([row]); else fs.appendRow(row);
     PropertiesService.getScriptProperties().setProperty('FACE_VER', String(Date.now()));
   } finally { lock.releaseLock(); }
   return { ok: true, name: name };
