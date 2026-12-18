@@ -932,7 +932,7 @@ $('#faceAny').onclick = function(){
     var s = byName(name), op = opFor(s);
     // 내 화면 열기 · 다시 출근 묻기 · 이미 출근 · 조퇴는 결과 창으로
     if (mode === 'me' || (pmode === 'auto' && s.state === 'out') || (op === 'in' && s.state === 'in') || op === 'early') inlineRes = false;
-    if (mode === 'me') openMeLite(s.name);
+    if (mode === 'me') { openMeLite(s.name); runTask(s, { kind:'auth' }, { face:'1' }, true); } // 얼굴로 이미 확인 → 근무 기록까지 바로
     // 자동일 때 오늘 이미 퇴근(조퇴)한 사람은 자동으로 다시 출근시키지 않고 물어봄
     else if (pmode === 'auto' && s.state === 'out') chooseAfterFace(s);
     else runTask(s, { kind:'punch', op:op, face:true }, { face:'1' }, true);
