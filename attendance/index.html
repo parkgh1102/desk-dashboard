@@ -274,6 +274,7 @@ input,select{font:inherit;color:var(--text)}
 #settings,#admin{align-items:flex-start;padding-top:1rem}
 #settings .sheet,#admin .sheet{max-height:calc(var(--fullH,100vh) - 2rem);overscroll-behavior:contain}
 #ask{z-index:14}
+#kbClose{position:fixed;right:.8rem;bottom:.6rem;z-index:30;padding:.75rem 1.2rem;border:0;border-radius:1rem;background:#1f2a44;color:#fff;font-size:1.1rem;font-weight:700;box-shadow:0 6px 20px rgba(0,0,0,.3)}
 #pin{z-index:11} /* 관리자 화면 위에서 다시 인증할 때도 보이게 */
 .askBtns{display:flex;gap:.6rem;margin-top:1.2rem}.askBtns button{flex:1;padding:1rem;border-radius:1rem;border:0;font-size:1.15rem;font-weight:700;background:#e8edf5}.askBtns button.pri{background:var(--blue);color:#fff}
 .askBody ul,#askBody ul{margin:.4rem 0;padding-left:1.2rem}#askBody .ntc{background:#fff;border-radius:.8rem;padding:.7rem .9rem;margin:.4rem 0;box-shadow:0 1px 4px rgba(20,40,80,.08)}
@@ -578,6 +579,7 @@ input,select{font:inherit;color:var(--text)}
 <div id="nightOv" class="hide"><div class="in"><div class="nt" id="nightT"></div><div class="nd" id="nightD"></div></div><div class="nh">화면을 누르면 출퇴근 홈으로</div></div>
 
 <div id="toast" class="hide"></div>
+<button type="button" id="kbClose" class="hide">⌨ 키보드 닫기 ▾</button>
 
 <script>
 (function(){
@@ -736,6 +738,32 @@ setInterval(function(){ if (qGet().length) flushQueue().then(function(){ load();
 // 화면 높이를 처음 한 번 고정 (키보드가 뜰 때 줄어든 높이는 무시)
 function setFullH(){ var a = document.activeElement, t = a && a.tagName; if (!/INPUT|SELECT|TEXTAREA/.test(t || '')) document.documentElement.style.setProperty('--fullH', innerHeight + 'px'); }
 setFullH(); addEventListener('resize', setFullH);
+/* ---------- 키보드 편하게: 닫기 버튼 · 엔터로 다음 칸/닫기 · 빈 곳 누르면 닫기 ---------- */
+function isTyping(el){ return el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|date|time|range|color|file)$/.test(el.type))); }
+function kbHide(){ var a = document.activeElement; if (isTyping(a)) a.blur(); }
+function kbFields(el){
+  var box = el.closest('.adr, form, .sheet') || document.body;
+  return [].filter.call(box.querySelectorAll('input,textarea'), function(x){ return isTyping(x) && x.offsetParent !== null && !x.disabled; });
+}
+document.addEventListener('focusin', function(e){
+  var el = e.target; if (!isTyping(el)) return;
+  var f = kbFields(el); el.setAttribute('enterkeyhint', f.indexOf(el) < f.length - 1 ? 'next' : 'done');
+  document.getElementById('kbClose').classList.remove('hide');
+});
+document.addEventListener('focusout', function(){ setTimeout(function(){ if (!isTyping(document.activeElement)) document.getElementById('kbClose').classList.add('hide'); }, 50); });
+document.getElementById('kbClose').addEventListener('pointerdown', function(e){ e.preventDefault(); kbHide(); });
+document.addEventListener('keydown', function(e){
+  var el = e.target; if (e.key !== 'Enter' || !isTyping(el) || el.tagName === 'TEXTAREA') return;
+  e.preventDefault(); // 설정 창에서 엔터가 바로 '저장'되지 않게
+  var f = kbFields(el), i = f.indexOf(el);
+  if (i >= 0 && i < f.length - 1) f[i + 1].focus(); else el.blur();
+}, true);
+// 입력칸·버튼이 아닌 빈 곳을 누르면 키보드 닫기
+document.addEventListener('pointerdown', function(e){
+  if (!isTyping(document.activeElement)) return;
+  if (e.target.closest('input,textarea,select,button,label,a,[data-ad]')) return;
+  kbHide();
+}, true);
 var loadedAt = 0, flipMin = 3, voiceOn = true, lastPunch = {}, noticeList = [], noticeKeys = [], noticeAck = {};
 // 묻기 창: okText만 주면 확인 하나, noText도 주면 두 개 · cb(true/false) · sec초 뒤 저절로 닫힘(아니요로)
 var askT = null;
