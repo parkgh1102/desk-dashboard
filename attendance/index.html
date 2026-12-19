@@ -274,6 +274,10 @@ input,select{font:inherit;color:var(--text)}
 #settings,#admin{align-items:flex-start;padding-top:1rem}
 #settings .sheet,#admin .sheet{max-height:calc(var(--fullH,100vh) - 2rem);overscroll-behavior:contain}
 #ask{z-index:14}
+#qInfo{margin-top:.35rem;display:inline-block;padding:.3rem .7rem;border-radius:.7rem;background:#fff4e0;color:#a15c00;font-size:.9rem;font-weight:700}
+#mePrev .pv{display:flex;flex-wrap:wrap;gap:.35rem .9rem;margin:.3rem 0 .6rem;font-size:1rem}#mePrev .pv b{font-weight:800}
+#mePrev button{width:100%;padding:.85rem;border:0;border-radius:.9rem;background:var(--blue);color:#fff;font-size:1.1rem;font-weight:800}
+#mePrev .okd{color:#1d8a4e;font-weight:800}
 #kbClose{position:fixed;right:.8rem;bottom:.6rem;z-index:30;padding:.75rem 1.2rem;border:0;border-radius:1rem;background:#1f2a44;color:#fff;font-size:1.1rem;font-weight:700;box-shadow:0 6px 20px rgba(0,0,0,.3)}
 #pin{z-index:11} /* 관리자 화면 위에서 다시 인증할 때도 보이게 */
 .askBtns{display:flex;gap:.6rem;margin-top:1.2rem}.askBtns button{flex:1;padding:1rem;border-radius:1rem;border:0;font-size:1.15rem;font-weight:700;background:#e8edf5}.askBtns button.pri{background:var(--blue);color:#fff}
@@ -406,6 +410,7 @@ input,select{font:inherit;color:var(--text)}
       <div id="hDate"></div>
       <div id="hTime">--:--</div>
       <div id="hCo" class="ell"></div>
+      <div id="qInfo" class="hide"></div>
     </div>
     <div class="r">
       <div class="btns">
@@ -468,6 +473,7 @@ input,select{font:inherit;color:var(--text)}
       <div class="card today" id="meToday"></div>
       <div class="card box" id="meResv"></div>
       <div class="card box hide" id="meAbs"></div>
+      <div class="card box hide" id="mePrev"></div>
       <div class="card box" id="meMonth"></div>
       <div class="row2">
         <button type="button" class="wide tap" id="meFace">😀 얼굴 등록</button>
@@ -692,7 +698,8 @@ function nightCheck(d){
     if ($('#admin').classList.contains('open')) closeAdmin();
     if ($('#settings').classList.contains('open')) $('#settings').className = 'modal';
   }
-  var want = !!cfg.night && nightLoaded && inNightHours(d.getHours()) && !staff.some(function(s){ return s.state === 'in'; }) &&
+  var wkend = d.getDay() === 0 || d.getDay() === 6; // 주말은 야간 설정과 상관없이 시계
+  var want = nightLoaded && ((!!cfg.night && inNightHours(d.getHours())) || wkend) && !staff.some(function(s){ return s.state === 'in'; }) &&
     Date.now() - lastTouch > 60e3 && !modalOpen();
   if (want !== nightOn) {
     nightOn = want; show($('#nightOv'), want);
@@ -714,7 +721,13 @@ var staff = [], recent = [], company = '';
 function status(msg, err){ var el = $('#hCo'); el.textContent = msg || ''; el.className = 'ell' + (err ? ' err' : ''); }
 /* 인터넷이 끊겼을 때: 출퇴근을 단말기에 저장했다가 연결되면 그때 시각으로 보냄 */
 function qGet(){ return store.get('att.queue', []) || []; }
-function qSet(a){ store.set('att.queue', a); }
+function qSet(a){ store.set('att.queue', a); qShow(); }
+function qShow(){
+  var n = qGet().length, el = document.getElementById('qInfo'); if (!el) return;
+  el.textContent = n ? '📤 보내지 못한 기록 ' + n + '건 · 인터넷이 돌아오면 자동으로 보내요' : '';
+  el.classList.toggle('hide', !n);
+}
+setTimeout(qShow, 0);
 function enqueue(item){ var a = qGet(); a.push(item); qSet(a); }
 var flushing = null;
 function flushQueue(){
@@ -1098,7 +1111,7 @@ $('#pad').addEventListener('click', function(ev){
       if (ok === false) return pinFail('PIN이 맞지 않아요');
       if (t.kind === 'pinCur') return pinNewAsk(s, p, 1, '', 'chg'); // 지금 PIN 맞음 → 새 PIN
       // 초기 PIN(1234)이면 먼저 새 PIN을 정하게 함 → 새 PIN 두 번 → 얼굴 등록 → 승인
-      if (p === PIN_DEFAULT && t.kind !== 'admin') return pinNewAsk(s, p, 1, '', 'force');
+      if ((p === PIN_DEFAULT || s.temp) && t.kind !== 'admin') return pinNewAsk(s, p, 1, '', 'force');
       runTask(s, t, { pin:p }, ok === true);
     });
   }
@@ -1397,6 +1410,13 @@ function renderMe(){
     ['지각', (j.late || 0) + '번', j.late > 0], ['조퇴', (j.early || 0) + '번', j.early > 0], ['퇴근 누락', (j.miss || 0) + '번', j.miss > 0],
     ['미출근', (j.absent || []).length + '일', (j.absent || []).length > 0]];
   if (j.hasWage) cells.push(['추가 수당', (j.pay || 0).toLocaleString() + '원']);
+  var pv = j.prevMonth;
+  show($('#mePrev'), !!pv);
+  if (pv) $('#mePrev').innerHTML = '<h3>📝 ' + (+pv.month.slice(5)) + '월 근무 확인 <em>기록이 맞는지 보고 확인해 주세요</em></h3><div class="pv">' +
+    '<span>근무 <b>' + pv.days + '일</b></span><span>총 <b>' + esc(durS(pv.workMin)) + '</b></span><span>연장 <b>' + esc(durS(pv.otMin)) + '</b></span>' +
+    (pv.vac ? '<span>휴가 <b>' + pv.vac + '일</b></span>' : '') + '<span>지각 <b>' + pv.late + '번</b></span><span>퇴근 누락 <b>' + pv.miss + '번</b></span>' +
+    (pv.pay ? '<span>추가 수당 <b>' + pv.pay.toLocaleString() + '원</b></span>' : '') + '</div>' +
+    (pv.ok ? '<div class="okd">✓ 확인했어요 (' + esc(pv.ok.split(' · ')[0]) + ')</div>' : '<button type="button" data-pvok="' + esc(pv.month) + '">맞아요, 확인했어요</button><div style="font-size:.85rem;color:var(--muted);margin-top:.4rem">틀린 곳이 있으면 확인하지 말고 관리자에게 말해 주세요</div>');
   var days = (j.daily || []).slice(-7), mx = Math.max.apply(null, days.map(function(x){ return x.work || 0; }).concat([480]));
   $('#meMonth').innerHTML = '<h3>' + m + '월 근무</h3><div class="mg">' + cells.map(function(c){ return '<div class="' + (c[2] ? 'warn' : '') + '"><small>' + c[0] + '</small><b>' + esc(c[1]) + '</b></div>'; }).join('') + '</div>' +
     (j.leave ? '<div class="lv"><div class="lt"><span>🌴 연차</span><span><b>' + (j.leave.total - j.leave.used) + '일</b> 남음 · ' + j.leave.used + '/' + j.leave.total + '일 씀</span></div><div class="lb"><i style="width:' + Math.min(100, Math.round(j.leave.used / Math.max(1, j.leave.total) * 100)) + '%"></i></div></div>' : '') +
@@ -1412,6 +1432,14 @@ $('#meActs').addEventListener('click', function(ev){
   var op = b.getAttribute('data-op'), s = byName(me.name);
   if (op === 'field' || op === 'vac' || op === 'half') return openPlan(op);
   askAuth(s, { kind:'punch', op:op });
+});
+$('#mePrev').addEventListener('click', function(ev){
+  var b = ev.target.closest('[data-pvok]'); if (!b || !me || !meCred || b.disabled) return;
+  b.disabled = true; b.textContent = '보내는 중…';
+  api(Object.assign({ action:'monthOk', name:me.name, month:b.getAttribute('data-pvok'), device:cfg.device || '' }, meCred)).then(function(j){
+    if (!j.ok) { b.disabled = false; b.textContent = '맞아요, 확인했어요'; return toast(j.error || '저장하지 못했어요'); }
+    if (me.prevMonth) me.prevMonth.ok = j.at; renderMe(); toast('확인했어요 · 고마워요');
+  }).catch(function(){ b.disabled = false; b.textContent = '맞아요, 확인했어요'; toast('네트워크 오류 · 다시 눌러 주세요'); });
 });
 $('#meUnlock').onclick = function(){ if (me) askAuth(byName(me.name), { kind:'auth' }); };
 $('#meResv').addEventListener('click', function(ev){
@@ -2010,18 +2038,20 @@ function renderAdmin0(msg){
   h += '<div class="ads g" id="adMonth"><h3>🔒 월 마감 <span class="cnt">' + (cm ? j.closed.slice(0, 4) + '년 ' + cm + '월까지' : '안 함') + '</span><em>마감한 달 기록은 고치거나 지울 수 없어요</em></h3><div class="adr"><span class="tags"><span class="none">' +
     (cm ? cm + '월까지 잠겨 있어요. 급여 정산이 끝나면 다음 달도 마감하세요' : '급여 정산이 끝나면 지난달을 마감해 두세요') + '</span></span><span class="ctl">' +
     (j.closed !== lm.getFullYear() + '-' + pad2(lm.getMonth() + 1) ? '<button type="button" class="p" data-ad="close" data-arm="한 번 더 누르면 마감">' + (lm.getMonth() + 1) + '월까지 마감</button>' : '') +
-    (cm ? '<button type="button" data-ad="unclose" data-arm="한 번 더 누르면 풀기">마감 풀기</button>' : '') + '</span></div></div>';
+    (cm ? '<button type="button" data-ad="unclose" data-arm="한 번 더 누르면 풀기">마감 풀기</button>' : '') + '</span></div>' +
+    (j.monthStat && (j.monthStat.ok.length || j.monthStat.not.length) ? '<div class="adr" style="display:block"><div style="font-weight:700;margin-bottom:.3rem">📝 ' + (+j.monthStat.month.slice(5)) + '월 근무 확인 (직원이 내 근무에서 확인)</div><span class="tags">' +
+      j.monthStat.ok.map(function(n){ return '<span class="tg 출근">✓ ' + esc(n) + '</span>'; }).join('') + j.monthStat.not.map(function(n){ return '<span class="tg" style="background:var(--red2);color:var(--red)">' + esc(n) + '</span>'; }).join('') + '</span></div>' : '') + '</div>';
   // 직원 관리
   var sa = j.staffAll || [];
   if (sa.length || j.staffAll) {
     h += '<div class="ads" id="adStaff"><h3>👥 직원 <span class="cnt">' + sa.filter(function(x){ return x.active; }).length + '명</span><em>시급·입사일 고치기 · 퇴사하면 얼굴 정보는 바로 지워져요 (기록은 남음)</em></h3>' + sa.map(function(x){
-      return '<div class="adr' + (x.active ? '' : ' off') + '"><span class="nm"><i class="adav ' + (x.active ? 'in' : '') + '">' + esc(x.name.charAt(0)) + '</i>' + esc(x.name) + (x.face ? ' 😀' : '') + (x.active ? '' : ' <small>(퇴사)</small>') + '</span>' +
+      return '<div class="adr' + (x.active ? '' : ' off') + '"><span class="nm"><i class="adav ' + (x.active ? 'in' : '') + '">' + esc(x.name.charAt(0)) + '</i>' + esc(x.name) + (x.face ? ' 😀' : '') + (x.temp ? ' <small style="color:var(--red)">임시 PIN</small>' : '') + (x.active ? '' : ' <small>(퇴사)</small>') + '</span>' +
         '<span class="ctl"><input type="number" min="0" step="10" id="sw' + x.row + '" value="' + (x.wage || '') + '" placeholder="시급" style="width:6.5rem"><input type="date" id="sh' + x.row + '" value="' + esc(x.hire) + '">' +
         '<button type="button" data-ad="staffEdit" data-n="' + esc(x.name) + '" data-row="' + x.row + '" data-in="wage=sw' + x.row + ',hire=sh' + x.row + '">저장</button>' +
         (x.active ? '<button type="button" class="d" data-ad="staffOff" data-n="' + esc(x.name) + '" data-row="' + x.row + '" data-arm="한 번 더 누르면 퇴사">퇴사</button>' : '<button type="button" data-ad="staffOn" data-n="' + esc(x.name) + '" data-row="' + x.row + '">다시 사용</button>') + '</span></div>';
     }).join('') +
       '<div class="adr"><span class="nm">➕ 새 직원</span><span class="ctl"><input type="text" id="snName" maxlength="12" placeholder="이름" style="width:7rem"><input type="number" id="snWage" min="0" step="10" placeholder="시급" style="width:6.5rem"><input type="date" id="snHire">' +
-      '<button type="button" class="p" data-ad="staffAdd" data-in="name=snName,wage=snWage,hire=snHire">추가</button></span></div><div class="adnote">새 직원의 처음 PIN은 1234 · 처음 쓸 때 새 PIN으로 바꾸게 돼요</div></div>';
+      '<button type="button" class="p" data-ad="staffAdd" data-in="name=snName,wage=snWage,hire=snHire">추가</button></span></div><div class="adnote">추가하면 임시 PIN(무작위 4자리)이 위에 한 번만 나와요 · 본인에게 알려 주면 처음 쓸 때 새 PIN으로 바꾸게 돼요</div></div>';
   }
   // 근무표
   if (j.sched) {

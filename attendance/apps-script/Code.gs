@@ -40,7 +40,8 @@ const DEFAULT_SETTINGS = [
   ['휴가 승인', '켬', '켬이면 직원이 예약한 휴가·반차는 관리자가 승인해야 적용돼요 (신청하면 요약 메일 주소로 알림). 끔이면 바로 확정'],
   ['주간 요약 메일', '켬', '월요일 아침 8시에 지난주(월~일) 사람별 근무·연장·지각·퇴근 누락·미출근을 요약 메일 주소로. 끔이면 안 보냄'],
   ['자동 백업(일)', 7, '이 날짜마다 시트 전체 사본을 구글 드라이브 「출퇴근 백업」 폴더에 저장 (최근 8개만 남김). 0이면 끔'],
-  ['퇴근 깜빡 알림(분)', 60, '퇴근 시각(근무표 또는 정규 퇴근)에서 이만큼 지나도 출근 상태면 요약 메일 주소로 알림. 0이면 끔']
+  ['퇴근 깜빡 알림(분)', 60, '퇴근 시각(근무표 또는 정규 퇴근)에서 이만큼 지나도 출근 상태면 요약 메일 주소로 알림. 0이면 끔'],
+  ['지각 알림(분)', 30, '출근 예정 시각(근무표 또는 정규 출근)에서 이만큼 지나도 아무 기록이 없으면 요약 메일 주소로 알림 (사람마다 하루 한 번). 0이면 끔']
 ];
 
 function doGet(e) {
@@ -60,6 +61,7 @@ function doGet(e) {
     if (p.action === 'absent') return json_(absentReason_(p));
     if (p.action === 'faceFail') return json_(faceFail_(p));
     if (p.action === 'noticeAck') return json_(noticeAck_(p));
+    if (p.action === 'monthOk') return json_(monthOk_(p));
     if (p.action === 'adminData') return json_(adminData_(p));
     if (p.action === 'adminOp') return json_(adminOp_(p));
     return json_(init_(p));
@@ -118,6 +120,7 @@ function settings_() {
     adminPin: pin_(s['관리자 PIN']),
     adminNames: String(s['관리자 이름'] || '').split(/[,，\s]+/).map(x => x.trim()).filter(Boolean),
     forgotMin: num('퇴근 깜빡 알림(분)', 60),
+    lateAlert: num('지각 알림(분)', 30),
     downMin: num('단말기 꺼짐 알림(분)', 30),
     backupDays: num('자동 백업(일)', 7),
     weekly: String(s['주간 요약 메일'] == null ? '켬' : s['주간 요약 메일']).trim() !== '끔',
@@ -413,7 +416,8 @@ function init_(p) {
         exp: exp, sched: sc ? sc.start + '~' + sc.end + (sc.memo ? ' ' + sc.memo : '') : '',
         bday: s.bday,
         // 단말기가 PIN을 바로 확인하도록 (키를 가진 단말기만 받음 · PIN 자체는 보내지 않음)
-        pinH: p.full ? undefined : pinHash_(s.name, s.pin)
+        pinH: p.full ? undefined : pinHash_(s.name, s.pin),
+        temp: tempPins_()[s.name] ? true : undefined // 관리자가 준 임시 PIN → 처음 쓸 때 새 PIN으로
       };
     })
   };
@@ -619,6 +623,10 @@ function me_(p) {
     det = buildReport_(Utilities.formatDate(prev, TZ, 'yyyy-MM')).detail.concat(det);
   }
   out.daily = det.filter(x => x.name === name).map(x => ({ d: x.date, work: x.work, ot: x.ot }));
+  // 지난달 근무 확인 (마감 전 본인 확인 · 근무 시간 분쟁 대비)
+  const pm = prevMonth_(now), ps = buildReport_(pm).summary.filter(x => x.name === name)[0];
+  if (ps && ((ps.days || 0) > 0 || (ps.vac || 0) > 0))
+    out.prevMonth = { month: pm, days: ps.days || 0, workMin: (ps.work || 0) + (ps.hol || 0), otMin: ps.ot || 0, late: ps.late || 0, miss: ps.miss || 0, vac: ps.vac || 0, pay: person.wage > 0 ? ps.pay || 0 : 0, ok: monthOks_(pm)[name] || '' };
   // 근무 중이면 지금 퇴근했을 때 기준 오늘 연장 (집계에는 아직 '퇴근 누락'으로 빠져 있음)
   if (out.state === 'in' && last && last.type === '출근') {
     const kind = kindOf_(now, st);
@@ -1263,9 +1271,75 @@ function applyDue_(force) {
   }
   return done;
 }
+/* ---------- 새 직원 임시 PIN ---------- */
+function randomPin_() {
+  const weak = /^(\d)\1{3}$|^(0123|1234|2345|3456|4567|5678|6789|9876|8765|7654|6543|5432|4321|3210)$/;
+  for (;;) { const x = ('000' + Math.floor(Math.random() * 10000)).slice(-4); if (!weak.test(x) && x !== PIN_DEFAULT) return x; }
+}
+function tempPins_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('TEMP_PIN') || '{}'); } catch (_) { return {}; } }
+function tempPinSet_(name, on) {
+  const t = tempPins_(); if (on) t[name] = 1; else delete t[name];
+  PropertiesService.getScriptProperties().setProperty('TEMP_PIN', JSON.stringify(t));
+}
+
+/* ---------- 지각 알림: 출근 예정 시각 + N분이 지나도 아무 기록이 없으면 ---------- */
+function lateCheck_() {
+  const st = settings_(); if (!(st.lateAlert > 0)) return;
+  const now = new Date(), today = day_(now), kind = kindOf_(now, st);
+  const sched = schedules_(now), nowMin = minOfDay_(now);
+  const recs = recent_(800).filter(r => day_(r.t) === today);
+  const props = PropertiesService.getScriptProperties(), key = 'LATE_' + today;
+  const done = JSON.parse(props.getProperty(key) || '[]');
+  const list = staff_().map(s => {
+    const sc = sched.today[s.name];
+    // 주말(토·일)은 근무표에 그날 근무가 있는 사람만 알림
+    const wk = +Utilities.formatDate(now, TZ, 'u') >= 6;
+    const exp = sc ? sc.start : sched.has[s.name] || wk ? '' : kind === 'holiday' ? '' : hhmm_(st.start);
+    if (!exp || !/^\d{1,2}:\d{2}$/.test(exp)) return null;
+    const e = exp.split(':'), em = (+e[0]) * 60 + (+e[1]);
+    if (nowMin < em + st.lateAlert || nowMin > em + 240) return null; // 4시간 넘게 지난 건 안 보냄(늦게 켜진 트리거)
+    if (recs.some(r => r.name === s.name) || done.indexOf(s.name) >= 0) return null;
+    return { name: s.name, exp: exp };
+  }).filter(Boolean);
+  if (!list.length) return;
+  const to = mailRecipients_(st);
+  if (to) MailApp.sendEmail({ to: to, name: (st.company || '출퇴근') + ' 근태',
+    subject: '🕘 아직 출근 기록이 없어요: ' + list.map(x => x.name).join(', '),
+    htmlBody: '<div style="font-family:sans-serif;font-size:14px">' + list.map(x => '<div><b>' + esc_(x.name) + '</b> — 출근 예정 ' + x.exp + '</div>').join('') +
+      '<p style="color:#666">휴가·외근인데 기록이 안 된 거라면 관리자 화면에서 넣어 주세요. 이 알림은 사람마다 하루 한 번만 가요 · 끄려면 설정 탭 「지각 알림(분)」을 0으로.</p></div>' });
+  props.setProperty(key, JSON.stringify(done.concat(list.map(x => x.name))));
+  props.getKeys().forEach(k => { if (/^LATE_/.test(k) && k !== key) props.deleteProperty(k); });
+}
+
+/* ---------- 월 근무 확인: 직원이 지난달 기록을 보고 「확인했어요」 ---------- */
+function prevMonth_(d) { const x = new Date(d.getFullYear(), d.getMonth() - 1, 15); return Utilities.formatDate(x, TZ, 'yyyy-MM'); }
+function monthOks_(month) { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('MONTHOK_' + month) || '{}'); } catch (_) { return {}; } }
+function monthOk_(p) {
+  const name = String(p.name || '').trim();
+  const bad = authOf_(name, p); if (bad) return bad;
+  const month = prevMonth_(new Date());
+  if (String(p.month || '') !== month) return { ok: false, error: '지난달(' + month + ') 기록만 확인할 수 있어요' };
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    const o = monthOks_(month); o[name] = Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm') + (p.device ? ' · ' + String(p.device).slice(0, 20) : '');
+    const props = PropertiesService.getScriptProperties();
+    props.setProperty('MONTHOK_' + month, JSON.stringify(o));
+    // 1년 넘은 확인 기록은 지움
+    const old = Utilities.formatDate(new Date(new Date().getFullYear() - 1, new Date().getMonth(), 1), TZ, 'yyyy-MM');
+    props.getKeys().forEach(k => { if (/^MONTHOK_/.test(k) && k.slice(8) < old) props.deleteProperty(k); });
+    return { ok: true, month: month, at: o[name] };
+  } finally { lock.releaseLock(); }
+}
+function monthStat_() {
+  const month = prevMonth_(new Date()), o = monthOks_(month);
+  const sum = buildReport_(month).summary.filter(x => (x.days || 0) > 0 || (x.vac || 0) > 0);
+  return { month: month, ok: sum.filter(x => o[x.name]).map(x => x.name + ' ' + o[x.name].split(' · ')[0]), not: sum.filter(x => !o[x.name]).map(x => x.name) };
+}
+
 function reserveTick() {
   applyDue_(true);
   try { forgotOutCheck_(); } catch (e) { Logger.log(e); }
+  try { lateCheck_(); } catch (e) { Logger.log(e); }
   try { deviceDownCheck_(); } catch (e) { Logger.log(e); }
   try { backupTick_(); } catch (e) { Logger.log(e); }
   try { weeklyTick_(); } catch (e) { Logger.log(e); }
@@ -1277,10 +1351,10 @@ function reserveTick() {
 function staffAll_() {
   const sh = sheet_('직원'), n = sh.getLastRow();
   if (n < 2) return [];
-  const faces = faceNames_();
+  const faces = faceNames_(), tp = tempPins_();
   return sh.getRange(2, 1, n - 1, 7).getValues().map((r, i) => ({ row: i + 2, r: r })).filter(x => String(x.r[0]).trim()).map(x => {
     const h = hireDay_(x.r[6]);
-    return { row: x.row, name: String(x.r[0]).trim(), wage: +x.r[2] || 0, active: x.r[3] !== false, hire: h || '', face: faces.indexOf(String(x.r[0]).trim()) >= 0 };
+    return { row: x.row, name: String(x.r[0]).trim(), wage: +x.r[2] || 0, active: x.r[3] !== false, hire: h || '', face: faces.indexOf(String(x.r[0]).trim()) >= 0, temp: !!tp[String(x.r[0]).trim()] };
   });
 }
 function staffOp_(p, op) {
@@ -1296,8 +1370,10 @@ function staffOp_(p, op) {
       // 빈 줄(이름 없음)에 넣고, 없으면 맨 아래
       const n = sh.getLastRow(), names = n < 2 ? [] : sh.getRange(2, 1, n - 1, 1).getValues().map(r => String(r[0]).trim());
       const i = names.indexOf(''), row = i >= 0 ? i + 2 : n + 1;
-      sh.getRange(row, 1, 1, 7).setValues([[name, PIN_DEFAULT, wage, true, '', '', hire]]);
-      return { ok: true, msg: name + '님을 추가했어요 · 처음 PIN은 ' + PIN_DEFAULT + ' (처음 쓸 때 새 PIN으로 바꾸게 돼요)' };
+      const tp = randomPin_();
+      sh.getRange(row, 1, 1, 7).setValues([[name, tp, wage, true, '', '', hire]]);
+      tempPinSet_(name, true);
+      return { ok: true, msg: name + '님을 추가했어요 · 임시 PIN ' + tp + ' — 지금 본인에게 알려 주세요 (처음 쓸 때 새 PIN으로 바꾸게 돼요 · 이 번호는 다시 보여 주지 않아요)' };
     }
     const x = all.filter(s => s.row === +p.row && s.name === name)[0];
     if (!x) return { ok: false, msg: '직원을 찾지 못했어요 · 화면을 새로 불러와 주세요' };
@@ -1592,6 +1668,7 @@ function adminData_(p) {
     pendingVac: pendingVac_(),
     staffAll: staffAll_(),
     sched: schedAll_(),
+    monthStat: (() => { try { return monthStat_(); } catch (_) { return null; } })(),
     noticeStat: (() => { const a = noticeAcks_(), act = staff.map(s => s.name); return notices_(now).map(t => { const k = noticeKey_(t), ok = a[k] || {}; return { text: t, ok: act.filter(n => ok[n]).map(n => n + ' ' + ok[n]), not: act.filter(n => !ok[n]) }; }); })(),
     holidays: (() => { const y = +Utilities.formatDate(now, TZ, 'M') >= 11 ? +Utilities.formatDate(now, TZ, 'yyyy') + 1 : +Utilities.formatDate(now, TZ, 'yyyy'); return { year: y, list: holidaysOf_(y) }; })()
   };
@@ -1876,7 +1953,7 @@ function pinChange_(p) {
   const np = String(p.newPin || ''), nb = newPinBad_(np);
   if (nb) return nb;
   const lock = LockService.getScriptLock(); lock.waitLock(15000);
-  try { if (!setPin_(name, np)) return { ok: false, error: '직원 탭에 없는 이름이에요' }; } finally { lock.releaseLock(); }
+  try { if (!setPin_(name, np)) return { ok: false, error: '직원 탭에 없는 이름이에요' }; tempPinSet_(name, false); } finally { lock.releaseLock(); }
   return { ok: true, name: name };
 }
 function pinReset_(p) {
@@ -1885,18 +1962,19 @@ function pinReset_(p) {
   if (!staff_().some(s => s.name === name)) return { ok: false, error: '직원 탭에 없는 이름이에요' };
   if (!workingNow_(name)) return { ok: false, error: '출근한 상태에서만 초기화할 수 있어요' };
   const lock = LockService.getScriptLock(); lock.waitLock(15000);
-  try { setPin_(name, PIN_DEFAULT); } finally { lock.releaseLock(); }
+  try { setPin_(name, PIN_DEFAULT); tempPinSet_(name, false); } finally { lock.releaseLock(); }
   CacheService.getScriptCache().remove('fail_' + name);
   return { ok: true, name: name, pin: PIN_DEFAULT };
 }
 // 초기 PIN(1234)으로 들어온 사람: 새 PIN + 새 얼굴을 한 번에 (예전 얼굴은 바뀜)
 function pinForce_(p) {
   const name = String(p.name || '').trim();
-  if (pin_(p.pin) !== PIN_DEFAULT) return { ok: false, error: '초기 PIN이 아니에요' };
+  if (pin_(p.pin) !== PIN_DEFAULT && !tempPins_()[name]) return { ok: false, error: '초기 PIN이 아니에요' };
   const bad = checkPin_(name, p.pin);
   if (bad) return bad;
   const np = String(p.newPin || ''), nb = newPinBad_(np);
   if (nb) return nb;
+  if (np === pin_(p.pin)) return { ok: false, error: '임시 PIN과 다른 번호를 정해 주세요' };
   // 얼굴: 새로 찍은 얼굴(d)로 바꾸거나, 단말기가 등록된 얼굴로 본인 확인(face=1)
   const hasD = p.d != null;
   if (hasD && !faceRowsOk_(p.d)) return { ok: false, error: '얼굴 데이터가 올바르지 않아요' };
@@ -1907,6 +1985,7 @@ function pinForce_(p) {
   const lock = LockService.getScriptLock(); lock.waitLock(15000);
   try {
     if (!setPin_(name, np)) return { ok: false, error: '직원 탭에 없는 이름이에요' };
+    tempPinSet_(name, false);
     if (!hasD) return { ok: true, name: name };
     const fs = faceSheet_(), fn = fs.getLastRow();
     const fnames = fn < 2 ? [] : fs.getRange(2, 1, fn - 1, 1).getValues().map(r => String(r[0]).trim());
